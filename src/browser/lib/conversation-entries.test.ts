@@ -102,3 +102,25 @@ test("conversation-entries: mine keeps my comments, reviews, and threads I joine
     buildConversationEntries({ ...data, filter: "mine", currentUser: null })
   ).toEqual([]);
 });
+
+test("conversation-entries: comments missing from the timeline show as newest", () => {
+  const posted = (id: number, login: string, created_at: string) =>
+    ({ id, user: { login }, created_at }) as IssueComment;
+  const conversation = [
+    ...data.conversation,
+    posted(4, "bob", "2026-02-02"),
+    posted(3, "me", "2026-02-01"),
+  ];
+  const build = (filter: ConversationFilter) =>
+    navigableEntryIds(
+      buildConversationEntries({ ...data, conversation, filter })
+    ).filter((id) => id.startsWith("issuecomment-"));
+  expect(build("all")).toEqual([
+    "issuecomment-4",
+    "issuecomment-3",
+    "issuecomment-2",
+    "issuecomment-1",
+  ]);
+  expect(build("mine")).toEqual(["issuecomment-3", "issuecomment-1"]);
+  expect(build("unresolved")).toEqual([]);
+});

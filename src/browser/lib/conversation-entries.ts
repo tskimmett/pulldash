@@ -79,6 +79,11 @@ export function buildConversationEntries({
   const reviewsById = new Map(reviews.map((r) => [r.id, r]));
   const showEvents = filter === "all";
 
+  const keepComment = (comment: IssueComment) =>
+    filter !== "unresolved" &&
+    (filter !== "mine" || comment.user?.login === currentUser);
+  const placedCommentIds = new Set<number>();
+
   const entries: ConversationEntry[] = [];
   let pendingCommits: CommittedEvent[] = [];
   const flushCommits = () => {
@@ -105,9 +110,9 @@ export function buildConversationEntries({
     if (eventType === "commented" && "id" in event) {
       const comment = commentsById.get(event.id as unknown as number);
       if (!comment) continue;
-      if (filter === "unresolved") continue;
-      if (filter === "mine" && comment.user?.login !== currentUser) continue;
-      entries.push({ type: "comment", data: comment });
+      placedCommentIds.add(comment.id);
+      if (keepComment(comment))
+        entries.push({ type: "comment", data: comment });
       continue;
     }
 
@@ -140,6 +145,14 @@ export function buildConversationEntries({
     if (showEvents) entries.push({ type: "event", data: event });
   }
   flushCommits();
+
+  // Comments the timeline doesn't list yet (e.g. one just posted, before the
+  // timeline is refetched) are the newest, so they go last.
+  const unplaced = conversation
+    .filter((c) => !placedCommentIds.has(c.id) && keepComment(c))
+    .sort((a, b) => a.created_at.localeCompare(b.created_at));
+  for (const comment of unplaced)
+    entries.push({ type: "comment", data: comment });
 
   for (const thread of orphanedThreads) {
     if (thread.comments.nodes[0] && keepThread(thread, false)) {

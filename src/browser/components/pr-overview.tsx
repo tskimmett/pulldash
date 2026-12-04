@@ -223,6 +223,9 @@ export const PROverview = memo(function PROverview() {
   const [showMergeOptions, setShowMergeOptions] = useState(false);
   const [commentText, setCommentText] = useState("");
   const [submittingComment, setSubmittingComment] = useState(false);
+  const [commentOpen, setCommentOpen] = useState(false);
+  // Stay open while there's a draft (e.g. after an error).
+  const showCommentEditor = commentOpen || commentText.length > 0;
   const [assigningSelf, setAssigningSelf] = useState(false);
   const [refreshingChecks, setRefreshingChecks] = useState(false);
 
@@ -374,6 +377,7 @@ export const PROverview = memo(function PROverview() {
       );
       store.addConversationComment(newComment);
       setCommentText("");
+      setCommentOpen(false);
     } catch (error) {
       console.error("Failed to add comment:", error);
     } finally {
@@ -460,6 +464,7 @@ export const PROverview = memo(function PROverview() {
         );
         store.addConversationComment(newComment);
         setCommentText("");
+        setCommentOpen(false);
       } catch (error) {
         console.error("Failed to add comment:", error);
       }
@@ -479,6 +484,7 @@ export const PROverview = memo(function PROverview() {
         );
         store.addConversationComment(newComment);
         setCommentText("");
+        setCommentOpen(false);
       } catch (error) {
         console.error("Failed to add comment:", error);
       }
@@ -1197,13 +1203,76 @@ export const PROverview = memo(function PROverview() {
 
                 <div
                   ref={conversationFilterRef}
-                  className="flex justify-end scroll-mt-4"
+                  className="flex items-center justify-between gap-2 scroll-mt-4"
                 >
+                  {canWrite ? (
+                    <button
+                      onClick={() => setCommentOpen(true)}
+                      disabled={showCommentEditor}
+                      className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-muted-foreground border border-border rounded-md hover:bg-muted/50 hover:text-foreground transition-colors disabled:opacity-50"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" />
+                      Comment
+                    </button>
+                  ) : (
+                    <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <MessageSquare className="w-3.5 h-3.5" />
+                      Sign in to comment
+                    </span>
+                  )}
                   <ConversationFilterToggle
                     value={conversationFilter}
                     onChange={setConversationFilter}
                   />
                 </div>
+
+                {canWrite && showCommentEditor && (
+                  <div className="flex flex-col gap-2">
+                    <MarkdownEditor
+                      value={commentText}
+                      onChange={setCommentText}
+                      onKeyDown={handleCommentKeyDown}
+                      placeholder="Add your comment here..."
+                      minHeight="80px"
+                      autoFocus
+                    />
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      {canMergeRepo && pr.state === "open" && !pr.merged && (
+                        <button
+                          onClick={handleClosePR}
+                          disabled={closingPR}
+                          className="flex items-center gap-2 px-3 py-1.5 border border-red-500/50 text-red-400 rounded-md hover:bg-red-500/10 transition-colors text-sm font-medium disabled:opacity-50"
+                        >
+                          {closingPR ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <GitPullRequest className="w-4 h-4" />
+                          )}
+                          {closingPR ? "Closing..." : "Close pull request"}
+                        </button>
+                      )}
+                      <button
+                        onClick={() => {
+                          setCommentText("");
+                          setCommentOpen(false);
+                        }}
+                        className="px-3 py-1.5 border border-border rounded-md hover:bg-muted/50 transition-colors text-sm font-medium"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        onClick={handleAddComment}
+                        disabled={!commentText.trim() || submittingComment}
+                        className="flex items-center gap-2 px-3 py-1.5 bg-green-600 text-white rounded-md hover:bg-green-700 transition-colors disabled:opacity-50 text-sm font-medium"
+                      >
+                        {submittingComment ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : null}
+                        Comment
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {/* Timeline - merge comments, reviews, and events by date */}
                 <div className="relative space-y-6">
@@ -1346,62 +1415,6 @@ export const PROverview = memo(function PROverview() {
                       </p>
                     )}
                 </div>
-
-                {/* Add a comment - only show when user can write (comments allowed even without push) */}
-                {canWrite ? (
-                  <div className="flex gap-3">
-                    {/* Avatar */}
-                    {currentUser && (
-                      <img
-                        src={`https://github.com/${currentUser}.png`}
-                        alt={currentUser}
-                        className="w-10 h-10 rounded-full shrink-0"
-                      />
-                    )}
-                    <div className="flex-1 min-w-0 flex flex-col gap-2">
-                      <MarkdownEditor
-                        value={commentText}
-                        onChange={setCommentText}
-                        onKeyDown={handleCommentKeyDown}
-                        placeholder="Add your comment here..."
-                        minHeight="100px"
-                      />
-                      <div className="flex flex-wrap items-center justify-end gap-2">
-                        {canMergeRepo && pr.state === "open" && !pr.merged && (
-                          <button
-                            onClick={handleClosePR}
-                            disabled={closingPR}
-                            className="flex items-center gap-2 px-3 py-1.5 border border-red-500/50 text-red-400 rounded-md hover:bg-red-500/10 transition-colors text-sm font-medium disabled:opacity-50"
-                          >
-                            {closingPR ? (
-                              <Loader2 className="w-4 h-4 animate-spin" />
-                            ) : (
-                              <GitPullRequest className="w-4 h-4" />
-                            )}
-                            {closingPR ? "Closing..." : "Close pull request"}
-                          </button>
-                        )}
-                        <button
-                          onClick={handleAddComment}
-                          disabled={!commentText.trim() || submittingComment}
-                          className="flex items-center gap-2 px-3 py-1.5 bg-green-600 text-white rounded-md hover:bg-green-700 transition-colors disabled:opacity-50 text-sm font-medium"
-                        >
-                          {submittingComment ? (
-                            <Loader2 className="w-4 h-4 animate-spin" />
-                          ) : null}
-                          Comment
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-2 py-3 px-4 bg-amber-500/10 border border-amber-500/20 rounded-md">
-                    <MessageSquare className="w-4 h-4 text-amber-500" />
-                    <span className="text-sm text-amber-200">
-                      Sign in to leave comments
-                    </span>
-                  </div>
-                )}
               </>
             )}
 
