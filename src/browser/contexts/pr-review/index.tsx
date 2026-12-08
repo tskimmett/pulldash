@@ -1477,6 +1477,14 @@ export class PRReviewStore {
     });
   };
 
+  /** Open a PR file at a new-side line. False when the PR doesn't touch it. */
+  jumpToFileLine = (file: string, line: number) => {
+    if (!this.state.files.some((f) => f.filename === file)) return false;
+    this.selectFile(file);
+    this.set({ focusedLine: line, focusedLineSide: "new" });
+    return true;
+  };
+
   /**
    * Prev/next file in semantic mode: step through the current layer's
    * files in range order, then overflow into the adjacent layer.

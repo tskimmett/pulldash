@@ -5,6 +5,7 @@ import {
   ChevronDown,
   Clock,
   ExternalLink,
+  EyeOff,
   Info,
   Loader2,
   MinusCircle,
@@ -18,8 +19,18 @@ import {
   type CheckAnnotation,
   type CheckRun,
 } from "../contexts/github";
-import { usePRReviewSelector } from "../contexts/pr-review";
+import { usePRReviewSelector, usePRReviewStore } from "../contexts/pr-review";
 import { checkRunKey, commitStatusKey } from "../lib/check-rerun";
+import {
+  CODE_SCANNING_APP_SLUG,
+  DISMISS_REASONS,
+  locationKey,
+  snippetLines,
+  stripLocationLinks,
+  type CodeScanningAlert,
+  type DismissReason,
+} from "../lib/code-scanning";
+import { hasStatus } from "../lib/conditional-requests";
 
 type CommitStatus = {
   state: string;
@@ -100,25 +111,349 @@ function RerunButton({
   );
 }
 
-function AnnotationList({ check }: { check: CheckRun }) {
+/** Snippets load on their own up to this many annotations; past it, on click. */
+const AUTO_SNIPPET_LIMIT = 10;
+
+function AnnotationSnippet({
+  path,
+  sha,
+  start,
+  end,
+}: {
+  path: string;
+  sha: string;
+  start: number;
+  end: number;
+}) {
+  const github = useGitHub();
+  const owner = usePRReviewSelector((s) => s.owner);
+  const repo = usePRReviewSelector((s) => s.repo);
+  const [content, setContent] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    github
+      .getFileContent(owner, repo, path, sha)
+      .then((text) => !cancelled && setContent(text))
+      .catch(() => !cancelled && setFailed(true));
+    return () => {
+      cancelled = true;
+    };
+  }, [github, owner, repo, path, sha]);
+
+  if (failed) {
+    return <p className="text-muted-foreground">Couldn't load the code.</p>;
+  }
+  if (content === null) {
+    return (
+      <Loader2 className="w-3.5 h-3.5 animate-spin text-muted-foreground" />
+    );
+  }
+  const lines = snippetLines(content, start, end);
+  if (lines.length === 0) return null;
+  const width = String(lines[lines.length - 1].line).length;
+  return (
+    <pre className="font-mono text-xs bg-muted/40 rounded border border-border overflow-x-auto py-1">
+      {lines.map((l) => (
+        <div
+          key={l.line}
+          className={cn("flex px-2", l.hit && "bg-yellow-500/15")}
+        >
+          <span
+            className="select-none text-muted-foreground text-right pr-3 shrink-0"
+            style={{ width: `${width + 2}ch` }}
+          >
+            {l.line}
+          </span>
+          <span className="whitespace-pre">{l.text}</span>
+        </div>
+      ))}
+    </pre>
+  );
+}
+
+function DismissAlertForm({
+  alert,
+  onDismissed,
+  onCancel,
+}: {
+  alert: CodeScanningAlert;
+  onDismissed: (alert: CodeScanningAlert) => void;
+  onCancel: () => void;
+}) {
+  const github = useGitHub();
+  const owner = usePRReviewSelector((s) => s.owner);
+  const repo = usePRReviewSelector((s) => s.repo);
+  const [reason, setReason] = useState<DismissReason>("false positive");
+  const [comment, setComment] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  return (
+    <form
+      className="flex flex-wrap items-center gap-2 pt-1"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setSaving(true);
+        setError(null);
+        try {
+          onDismissed(
+            await github.dismissCodeScanningAlert(
+              owner,
+              repo,
+              alert.number,
+              reason,
+              comment.trim()
+            )
+          );
+        } catch (err) {
+          setError(
+            hasStatus(err, 403)
+              ? "Your token can't dismiss code scanning alerts."
+              : err instanceof Error
+                ? err.message
+                : "Failed to dismiss"
+          );
+          setSaving(false);
+        }
+      }}
+    >
+      <select
+        value={reason}
+        onChange={(e) => setReason(e.target.value as DismissReason)}
+        className="bg-background border border-border rounded px-1.5 py-0.5"
+      >
+        {DISMISS_REASONS.map((r) => (
+          <option key={r.value} value={r.value}>
+            {r.label}
+          </option>
+        ))}
+      </select>
+      <input
+        value={comment}
+        onChange={(e) => setComment(e.target.value)}
+        placeholder="Comment (optional)"
+        maxLength={280}
+        className="flex-1 min-w-40 bg-background border border-border rounded px-1.5 py-0.5"
+        autoFocus
+      />
+      <button
+        type="submit"
+        disabled={saving}
+        className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-border hover:bg-muted"
+      >
+        {saving && <Loader2 className="w-3 h-3 animate-spin" />}
+        Dismiss alert
+      </button>
+      <button
+        type="button"
+        onClick={onCancel}
+        className="px-2 py-0.5 rounded text-muted-foreground hover:text-foreground"
+      >
+        Cancel
+      </button>
+      {error && <p className="w-full text-red-400">{error}</p>}
+    </form>
+  );
+}
+
+function AlertControls({
+  alert,
+  canDismiss,
+  onChange,
+}: {
+  alert: CodeScanningAlert;
+  canDismiss: boolean;
+  onChange: (alert: CodeScanningAlert) => void;
+}) {
+  const [dismissing, setDismissing] = useState(false);
+  const dismissed = alert.state === "dismissed";
+  return (
+    <>
+      <div className="flex items-center gap-3">
+        <ExternalLinkButton
+          href={alert.html_url}
+          label={`Alert #${alert.number}`}
+        />
+        {alert.state && alert.state !== "open" && (
+          <span className="text-muted-foreground">
+            {dismissed
+              ? `Dismissed${alert.dismissed_reason ? ` (${alert.dismissed_reason})` : ""}`
+              : alert.state === "fixed"
+                ? "Fixed"
+                : alert.state}
+          </span>
+        )}
+        {canDismiss && alert.state === "open" && !dismissing && (
+          <button
+            type="button"
+            onClick={() => setDismissing(true)}
+            className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground"
+          >
+            <EyeOff className="w-3 h-3" />
+            Dismiss
+          </button>
+        )}
+      </div>
+      {dismissing && (
+        <DismissAlertForm
+          alert={alert}
+          onCancel={() => setDismissing(false)}
+          onDismissed={(updated) => {
+            setDismissing(false);
+            onChange(updated);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function AnnotationItem({
+  annotation: a,
+  sha,
+  autoSnippet,
+  alert,
+  canDismiss,
+  onAlertChange,
+}: {
+  annotation: CheckAnnotation;
+  sha: string;
+  autoSnippet: boolean;
+  alert: CodeScanningAlert | undefined;
+  canDismiss: boolean;
+  onAlertChange: (alert: CodeScanningAlert) => void;
+}) {
+  const store = usePRReviewStore();
+  const inPR = usePRReviewSelector((s) =>
+    s.files.some((f) => f.filename === a.path)
+  );
+  const [showCode, setShowCode] = useState(autoSnippet);
+  const hasLine = a.start_line > 0;
+  const location = `${a.path}${hasLine ? `:${a.start_line}` : ""}`;
+
+  return (
+    <div
+      className={cn(
+        "border-l-2 pl-3 py-1 text-xs space-y-1.5",
+        alert && alert.state !== "open"
+          ? "border-border opacity-70"
+          : a.annotation_level === "failure"
+            ? "border-red-500"
+            : a.annotation_level === "warning"
+              ? "border-yellow-500"
+              : "border-blue-400"
+      )}
+    >
+      <div className="flex items-center gap-1.5 text-muted-foreground">
+        {a.annotation_level === "failure" ? (
+          <XCircle className="w-3.5 h-3.5 text-red-500 shrink-0" />
+        ) : a.annotation_level === "warning" ? (
+          <AlertCircle className="w-3.5 h-3.5 text-yellow-500 shrink-0" />
+        ) : (
+          <Info className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+        )}
+        {inPR ? (
+          <button
+            type="button"
+            title="Open in diff"
+            onClick={() => store.jumpToFileLine(a.path, a.start_line)}
+            className="font-mono wrap-anywhere text-left text-blue-400 hover:underline"
+          >
+            {location}
+          </button>
+        ) : (
+          <a
+            href={a.blob_href + (hasLine ? `#L${a.start_line}` : "")}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-mono wrap-anywhere hover:underline"
+          >
+            {location}
+          </a>
+        )}
+        {hasLine && !showCode && (
+          <button
+            type="button"
+            onClick={() => setShowCode(true)}
+            className="ml-1 hover:text-foreground"
+          >
+            Show code
+          </button>
+        )}
+      </div>
+      {a.title && <p className="font-medium">{a.title}</p>}
+      {a.message && (
+        <p className="font-mono whitespace-pre-wrap wrap-anywhere">
+          {stripLocationLinks(a.message)}
+        </p>
+      )}
+      {hasLine && showCode && (
+        <AnnotationSnippet
+          path={a.path}
+          sha={sha}
+          start={a.start_line}
+          end={a.end_line}
+        />
+      )}
+      {alert && (
+        <AlertControls
+          alert={alert}
+          canDismiss={canDismiss}
+          onChange={onAlertChange}
+        />
+      )}
+    </div>
+  );
+}
+
+function AnnotationList({
+  check,
+  canWrite,
+}: {
+  check: CheckRun;
+  canWrite: boolean;
+}) {
   const github = useGitHub();
   const [annotations, setAnnotations] = useState<CheckAnnotation[] | null>(
     null
   );
+  const [alerts, setAlerts] = useState<Map<string, CodeScanningAlert>>(
+    () => new Map()
+  );
   const [failed, setFailed] = useState(false);
   const owner = usePRReviewSelector((s) => s.owner);
   const repo = usePRReviewSelector((s) => s.repo);
+  const prNumber = usePRReviewSelector((s) => s.pr.number);
+  const isCodeScanning = check.app?.slug === CODE_SCANNING_APP_SLUG;
 
   useEffect(() => {
     let cancelled = false;
     github
       .getCheckRunAnnotations(owner, repo, check.id)
-      .then((list) => !cancelled && setAnnotations(list))
+      .then((list) => {
+        if (cancelled) return;
+        setAnnotations(list);
+        if (!isCodeScanning || list.length === 0) return;
+        // Alerts are a bonus (links, dismiss); annotations stand alone
+        // when the token can't read code scanning.
+        github
+          .getCodeScanningAlertsForAnnotations(
+            owner,
+            repo,
+            prNumber,
+            check.name,
+            list
+          )
+          .then((found) => !cancelled && setAlerts(found))
+          .catch(() => {});
+      })
       .catch(() => !cancelled && setFailed(true));
     return () => {
       cancelled = true;
     };
-  }, [github, owner, repo, check.id]);
+  }, [github, owner, repo, prNumber, check.id, check.name, isCodeScanning]);
 
   if (failed) {
     return (
@@ -131,46 +466,36 @@ function AnnotationList({ check }: { check: CheckRun }) {
     return <Loader2 className="w-4 h-4 animate-spin text-muted-foreground" />;
   }
 
+  const autoSnippet = annotations.length <= AUTO_SNIPPET_LIMIT;
   return (
-    <div className="space-y-2">
-      {annotations.map((a, i) => (
-        <div
-          key={i}
-          className={cn(
-            "border-l-2 pl-3 py-1 text-xs space-y-1",
-            a.annotation_level === "failure"
-              ? "border-red-500"
-              : a.annotation_level === "warning"
-                ? "border-yellow-500"
-                : "border-blue-400"
-          )}
-        >
-          <div className="flex items-center gap-1.5 text-muted-foreground">
-            {a.annotation_level === "failure" ? (
-              <XCircle className="w-3.5 h-3.5 text-red-500 shrink-0" />
-            ) : a.annotation_level === "warning" ? (
-              <AlertCircle className="w-3.5 h-3.5 text-yellow-500 shrink-0" />
-            ) : (
-              <Info className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-            )}
-            <span className="font-mono wrap-anywhere">
-              {a.path}
-              {a.start_line ? `:${a.start_line}` : ""}
-            </span>
-          </div>
-          {a.title && <p className="font-medium">{a.title}</p>}
-          {a.message && (
-            <p className="font-mono whitespace-pre-wrap wrap-anywhere">
-              {a.message}
-            </p>
-          )}
-        </div>
-      ))}
+    <div className="space-y-3">
+      {annotations.map((a, i) => {
+        const key = locationKey(a);
+        return (
+          <AnnotationItem
+            key={i}
+            annotation={a}
+            sha={check.head_sha}
+            autoSnippet={autoSnippet}
+            alert={alerts.get(key)}
+            canDismiss={canWrite}
+            onAlertChange={(updated) =>
+              setAlerts((prev) => new Map(prev).set(key, updated))
+            }
+          />
+        );
+      })}
     </div>
   );
 }
 
-function CheckRunDetails({ check }: { check: CheckRun }) {
+function CheckRunDetails({
+  check,
+  canWrite,
+}: {
+  check: CheckRun;
+  canWrite: boolean;
+}) {
   const { title, summary, text, annotations_count } = check.output;
   const providerUrl = check.details_url;
   const githubUrl = check.html_url;
@@ -196,7 +521,7 @@ function CheckRunDetails({ check }: { check: CheckRun }) {
           <p className="text-xs uppercase tracking-wide text-muted-foreground">
             Annotations
           </p>
-          <AnnotationList check={check} />
+          <AnnotationList check={check} canWrite={canWrite} />
         </div>
       )}
       {text && (
@@ -228,7 +553,7 @@ export function CheckRunItem({
   check: CheckRun;
   expanded: boolean;
   onToggle: (key: string) => void;
-  /** Omitted when the viewer can't write to the repository. */
+  /** Omitted when the viewer can't write to the repository (also gates dismissing alerts). */
   onRerun?: (check: CheckRun) => Promise<void>;
 }) {
   const key = checkRunKey(check.id);
@@ -261,7 +586,7 @@ export function CheckRunItem({
           )}
         />
       </div>
-      {expanded && <CheckRunDetails check={check} />}
+      {expanded && <CheckRunDetails check={check} canWrite={!!onRerun} />}
     </div>
   );
 }

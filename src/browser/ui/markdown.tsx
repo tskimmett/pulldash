@@ -18,6 +18,7 @@ import rehypeSanitize from "rehype-sanitize";
 import { isAllowedHtmlAttribute, isAllowedHtmlTag } from "../lib/safe-html";
 import rehypeHighlight from "rehype-highlight";
 import { cn } from "../cn";
+import { resolveGitHubHref } from "../lib/code-scanning";
 import { isMac } from "./keycap";
 import { Popover, PopoverContent, PopoverAnchor } from "./popover";
 import { useGitHubStore, useGitHubSelector } from "../contexts/github";
@@ -664,7 +665,8 @@ export const Markdown = memo(function Markdown({
             ]}
             components={{
               // Custom link handling - open external links in new tab
-              a: ({ href, children, ...props }) => {
+              a: ({ href: rawHref, children, ...props }) => {
+                const href = resolveGitHubHref(rawHref);
                 const isExternal = href?.startsWith("http");
                 return (
                   <a
@@ -705,7 +707,8 @@ export const Markdown = memo(function Markdown({
           ]}
           components={{
             // Custom link handling - open external links in new tab
-            a: ({ href, children, ...props }) => {
+            a: ({ href: rawHref, children, ...props }) => {
+              const href = resolveGitHubHref(rawHref);
               const isExternal = href?.startsWith("http");
               return (
                 <a

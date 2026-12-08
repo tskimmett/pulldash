@@ -12,6 +12,13 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-08-code-scanning-alerts",
+    date: "2026-12-08",
+    title: "Code scanning alerts in checks",
+    description:
+      "Check annotations show the flagged code, and the file path jumps to that line in the diff. CodeQL alerts link to the alert and can be dismissed from the check.",
+  },
+  {
     id: "2026-11-16-drop-pr-link",
     date: "2026-11-16",
     title: "Drop a PR link to open it",

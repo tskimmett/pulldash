@@ -27,6 +27,11 @@ import {
 } from "../lib/rebase-range";
 import { fetchAllPages } from "../lib/fetch-all-pages";
 import { rerunTarget } from "../lib/check-rerun";
+import {
+  findAlertsAt,
+  type CodeScanningAlert,
+  type DismissReason,
+} from "../lib/code-scanning";
 import { openPersistentStore } from "../lib/persistent-cache";
 import { RequestCache } from "../lib/request-cache";
 import {
@@ -2075,6 +2080,59 @@ function createGitHubStore() {
     );
   }
 
+  /**
+   * The code-scanning alerts behind a check run's annotations, keyed by
+   * `locationKey`. Pages through the PR's alerts newest first and stops once
+   * every annotation has its alert.
+   */
+  async function getCodeScanningAlertsForAnnotations(
+    owner: string,
+    repo: string,
+    prNumber: number,
+    toolName: string,
+    annotations: CheckAnnotation[]
+  ): Promise<Map<string, CodeScanningAlert>> {
+    if (!octokit) throw new Error("Not initialized");
+
+    return findAlertsAt(annotations, (page) =>
+      octokit!
+        .request("GET /repos/{owner}/{repo}/code-scanning/alerts", {
+          owner,
+          repo,
+          ref: `refs/pull/${prNumber}/head`,
+          tool_name: toolName,
+          sort: "created",
+          direction: "desc",
+          per_page: 100,
+          page,
+        })
+        .then((res) => res.data as CodeScanningAlert[])
+    );
+  }
+
+  async function dismissCodeScanningAlert(
+    owner: string,
+    repo: string,
+    alertNumber: number,
+    reason: DismissReason,
+    comment?: string
+  ): Promise<CodeScanningAlert> {
+    if (!octokit) throw new Error("Not initialized");
+
+    const res = await octokit.request(
+      "PATCH /repos/{owner}/{repo}/code-scanning/alerts/{alert_number}",
+      {
+        owner,
+        repo,
+        alert_number: alertNumber,
+        state: "dismissed",
+        dismissed_reason: reason,
+        dismissed_comment: comment || undefined,
+      }
+    );
+    return res.data as CodeScanningAlert;
+  }
+
   async function mergePR(
     owner: string,
     repo: string,
@@ -3668,6 +3726,8 @@ function createGitHubStore() {
     approveWorkflowRun,
     rerunCheckRun,
     getCheckRunAnnotations,
+    getCodeScanningAlertsForAnnotations,
+    dismissCodeScanningAlert,
     mergePR,
     getAutoMergeState,
     enableAutoMerge,
