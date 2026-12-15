@@ -8,6 +8,7 @@ import type {
 import {
   buildConversationEntries,
   navigableEntryIds,
+  resolvedThreadToggle,
   type ConversationFilter,
 } from "./conversation-entries";
 
@@ -54,6 +55,23 @@ const data = {
 
 const ids = (filter: ConversationFilter) =>
   navigableEntryIds(buildConversationEntries({ ...data, filter }));
+
+test("bulk toggle counts only visible resolved threads and tracks individual expansion", () => {
+  const threads = [
+    thread("a", 10, ["bob"], true),
+    thread("open", 10, ["bob"]),
+    thread("empty", 10, [], true),
+  ];
+  const expanded = new Set(["a"]);
+  expect(resolvedThreadToggle(threads, expanded)).toBeNull();
+  threads.push(thread("b", 10, ["bob"], true));
+  expect(resolvedThreadToggle(threads, expanded)).toEqual({
+    ids: ["a", "b"],
+    allExpanded: false,
+  });
+  expanded.add("b");
+  expect(resolvedThreadToggle(threads, expanded)?.allExpanded).toBe(true);
+});
 
 test("conversation-entries: all keeps everything newest first, orphans on top", () => {
   const entries = buildConversationEntries(data);

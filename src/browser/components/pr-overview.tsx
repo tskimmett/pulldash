@@ -16,6 +16,7 @@ import {
   CheckCircle2,
   XCircle,
   MinusCircle,
+  PlusCircle,
   AlertCircle,
   ChevronDown,
   ChevronRight,
@@ -69,6 +70,8 @@ import {
 import {
   buildConversationEntries,
   navigableEntryIds,
+  resolvedThreadToggle,
+  type ConversationEntry,
   type ConversationFilter,
 } from "../lib/conversation-entries";
 import {
@@ -1312,48 +1315,25 @@ export const PROverview = memo(function PROverview() {
                         />
                       );
                     }
-                    if (entry.type === "review") {
+                    if (entry.type === "review" || entry.type === "thread") {
                       return (
-                        <div
-                          key={`review-${entry.data.id}`}
-                          className="space-y-3"
-                        >
-                          <ReviewBox review={entry.data} />
-                          {/* Render associated threads under the review */}
-                          {entry.threads.map((thread) => {
-                            const threadId = `reviewthread-${thread.id}`;
-                            return (
-                              <ReviewThreadBox
-                                key={`thread-${thread.id}`}
-                                thread={thread}
-                                owner={owner}
-                                repo={repo}
-                                onReply={handleReplyToThread}
-                                onResolve={handleResolveThread}
-                                onUnresolve={handleUnresolveThread}
-                                canWrite={canWrite}
-                                canResolveThread={canResolveThread}
-                                currentUser={currentUser}
-                                onAddReaction={handleAddReviewCommentReaction}
-                                onRemoveReaction={
-                                  handleRemoveReviewCommentReaction
-                                }
-                                reactions={Object.fromEntries(
-                                  thread.comments.nodes.map((c) => [
-                                    c.databaseId,
-                                    reactions[
-                                      `review-comment-${c.databaseId}`
-                                    ] || [],
-                                  ])
-                                )}
-                                isFocused={focusedOverviewItemId === threadId}
-                                autoFocusReply={
-                                  replyingToOverviewItem === threadId
-                                }
-                              />
-                            );
-                          })}
-                        </div>
+                        <ReviewGroup
+                          key={`${entry.type}-${entry.data.id}`}
+                          entry={entry}
+                          owner={owner}
+                          repo={repo}
+                          onReply={handleReplyToThread}
+                          onResolve={handleResolveThread}
+                          onUnresolve={handleUnresolveThread}
+                          canWrite={canWrite}
+                          canResolveThread={canResolveThread}
+                          currentUser={currentUser}
+                          onAddReaction={handleAddReviewCommentReaction}
+                          onRemoveReaction={handleRemoveReviewCommentReaction}
+                          reactions={reactions}
+                          focusedId={focusedOverviewItemId}
+                          replyingId={replyingToOverviewItem}
+                        />
                       );
                     }
                     if (entry.type === "event") {
@@ -1373,34 +1353,6 @@ export const PROverview = memo(function PROverview() {
                           prCommits={commits}
                           owner={owner}
                           repo={repo}
-                        />
-                      );
-                    }
-                    if (entry.type === "thread") {
-                      // Orphaned thread (no associated review)
-                      const threadId = `reviewthread-${entry.data.id}`;
-                      return (
-                        <ReviewThreadBox
-                          key={`thread-${entry.data.id}`}
-                          thread={entry.data}
-                          owner={owner}
-                          repo={repo}
-                          onReply={handleReplyToThread}
-                          onResolve={handleResolveThread}
-                          onUnresolve={handleUnresolveThread}
-                          canWrite={canWrite}
-                          canResolveThread={canResolveThread}
-                          currentUser={currentUser}
-                          onAddReaction={handleAddReviewCommentReaction}
-                          onRemoveReaction={handleRemoveReviewCommentReaction}
-                          reactions={Object.fromEntries(
-                            entry.data.comments.nodes.map((c) => [
-                              c.databaseId,
-                              reactions[`review-comment-${c.databaseId}`] || [],
-                            ])
-                          )}
-                          isFocused={focusedOverviewItemId === threadId}
-                          autoFocusReply={replyingToOverviewItem === threadId}
                         />
                       );
                     }
@@ -2460,7 +2412,99 @@ export function CommentBox({
 // Review Box Component
 // ============================================================================
 
-function ReviewBox({ review }: { review: Review }) {
+type ThreadProps = {
+  owner: string;
+  repo: string;
+  onReply?: (
+    threadId: string,
+    commentId: number,
+    body: string
+  ) => Promise<void>;
+  onResolve?: (threadId: string) => Promise<void>;
+  onUnresolve?: (threadId: string) => Promise<void>;
+  canWrite?: boolean;
+  /** Whether user can resolve/unresolve threads (requires WRITE, MAINTAIN, or ADMIN permission) */
+  canResolveThread?: boolean;
+  currentUser?: string | null;
+  onAddReaction?: (commentId: number, content: ReactionContent) => void;
+  onRemoveReaction?: (commentId: number, reactionId: number) => void;
+  reactions: Record<string, Reaction[]>;
+};
+
+function ReviewGroup({
+  entry,
+  focusedId,
+  replyingId,
+  ...threadProps
+}: ThreadProps & {
+  entry: Extract<ConversationEntry, { type: "review" | "thread" }>;
+  focusedId: string | null;
+  replyingId: string | null;
+}) {
+  const [expanded, setExpanded] = useState(() => new Set<string>());
+  const threads = entry.type === "review" ? entry.threads : [entry.data];
+  const toggle = resolvedThreadToggle(threads, expanded);
+
+  function setVisible(ids: string[], visible: boolean) {
+    setExpanded((previous) => {
+      const next = new Set(previous);
+      for (const id of ids) {
+        if (visible) next.add(id);
+        else next.delete(id);
+      }
+      return next;
+    });
+  }
+
+  return (
+    <div className="space-y-3">
+      {entry.type === "review" && (
+        <ReviewBox review={entry.data}>
+          {toggle && (
+            <button
+              type="button"
+              aria-expanded={toggle.allExpanded}
+              onClick={() => setVisible(toggle.ids, !toggle.allExpanded)}
+              className="ml-auto flex items-center gap-2 px-4 py-1 hover:text-foreground transition-colors"
+            >
+              {toggle.allExpanded ? (
+                <MinusCircle className="size-4" />
+              ) : (
+                <PlusCircle className="size-4" />
+              )}
+              <span>
+                {toggle.allExpanded ? "Hide" : "Show"} all resolved (
+                {toggle.ids.length})
+              </span>
+            </button>
+          )}
+        </ReviewBox>
+      )}
+      {threads.map((thread) => {
+        const threadId = `reviewthread-${thread.id}`;
+        return (
+          <ReviewThreadBox
+            key={thread.id}
+            {...threadProps}
+            thread={thread}
+            isFocused={focusedId === threadId}
+            autoFocusReply={replyingId === threadId}
+            showResolved={expanded.has(thread.id)}
+            setShowResolved={(visible) => setVisible([thread.id], visible)}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
+function ReviewBox({
+  review,
+  children,
+}: {
+  review: Review;
+  children: React.ReactNode;
+}) {
   if (!review.user) return null;
 
   const stateText =
@@ -2540,6 +2584,7 @@ function ReviewBox({ review }: { review: Review }) {
           >
             {review.submitted_at && getTimeAgo(new Date(review.submitted_at))}
           </span>
+          {children}
         </div>
       </div>
 
@@ -2667,24 +2712,12 @@ function ReviewThreadBox({
   reactions,
   isFocused,
   autoFocusReply,
-}: {
+  showResolved,
+  setShowResolved,
+}: ThreadProps & {
   thread: ReviewThread;
-  owner: string;
-  repo: string;
-  onReply?: (
-    threadId: string,
-    commentId: number,
-    body: string
-  ) => Promise<void>;
-  onResolve?: (threadId: string) => Promise<void>;
-  onUnresolve?: (threadId: string) => Promise<void>;
-  canWrite?: boolean;
-  /** Whether user can resolve/unresolve threads (requires WRITE, MAINTAIN, or ADMIN permission) */
-  canResolveThread?: boolean;
-  currentUser?: string | null;
-  onAddReaction?: (commentId: number, content: ReactionContent) => void;
-  onRemoveReaction?: (commentId: number, reactionId: number) => void;
-  reactions?: Record<number, Reaction[]>;
+  showResolved: boolean;
+  setShowResolved: (visible: boolean) => void;
   isFocused?: boolean;
   autoFocusReply?: boolean;
 }) {
@@ -2692,7 +2725,6 @@ function ReviewThreadBox({
   const [submitting, setSubmitting] = useState(false);
   const [resolving, setResolving] = useState(false);
   const [showReplyBox, setShowReplyBox] = useState(false);
-  const [showResolved, setShowResolved] = useState(false);
   const [parsedDiff, setParsedDiff] = useState<ParsedDiff | null>(null);
   const comments = thread.comments.nodes;
   const firstComment = comments[0];
@@ -2744,13 +2776,7 @@ function ReviewThreadBox({
             {filePath}
           </span>
           <span className="flex items-center gap-2 text-muted-foreground hover:text-foreground shrink-0">
-            <svg className="w-4 h-4" viewBox="0 0 16 16" fill="currentColor">
-              <path d="M8 4a.5.5 0 01.5.5v3h3a.5.5 0 010 1h-3v3a.5.5 0 01-1 0v-3h-3a.5.5 0 010-1h3v-3A.5.5 0 018 4z" />
-              <path
-                fillRule="evenodd"
-                d="M8 15A7 7 0 108 1a7 7 0 000 14zm0 1A8 8 0 108 0a8 8 0 000 16z"
-              />
-            </svg>
+            <PlusCircle className="size-4" />
             Show resolved
           </span>
         </button>
@@ -2899,7 +2925,9 @@ function ReviewThreadBox({
             {/* Emoji reactions */}
             <div className="mt-3">
               <EmojiReactions
-                reactions={reactions?.[comment.databaseId] || []}
+                reactions={
+                  reactions[`review-comment-${comment.databaseId}`] || []
+                }
                 onAddReaction={
                   canWrite && onAddReaction
                     ? (content) => onAddReaction(comment.databaseId, content)

@@ -163,6 +163,18 @@ export function buildConversationEntries({
   return entries.reverse();
 }
 
+/** Offer a bulk action only for multiple renderable resolved threads. */
+export function resolvedThreadToggle(
+  threads: ReviewThread[],
+  expanded: ReadonlySet<string>
+) {
+  const ids = threads
+    .filter((thread) => thread.isResolved && thread.comments.nodes.length > 0)
+    .map((thread) => thread.id);
+  if (ids.length < 2) return null;
+  return { ids, allExpanded: ids.every((id) => expanded.has(id)) };
+}
+
 /** DOM ids of the entries keyboard navigation (j/k) steps through. */
 export function navigableEntryIds(entries: ConversationEntry[]): string[] {
   const ids: string[] = [];

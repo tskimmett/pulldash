@@ -12,6 +12,13 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-15-toggle-resolved-threads",
+    date: "2026-12-15",
+    title: "Show or hide all resolved threads in a review",
+    description:
+      "In the Conversation tab, use the review header to expand or collapse all resolved threads at once. You can still toggle each thread individually.",
+  },
+  {
     id: "2026-12-08-code-scanning-alerts",
     date: "2026-12-08",
     title: "Code scanning alerts in checks",
