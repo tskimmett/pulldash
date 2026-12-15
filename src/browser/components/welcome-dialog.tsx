@@ -65,7 +65,7 @@ function PATAuthSection() {
           type="password"
           value={patToken}
           onChange={(e) => setPatToken(e.target.value)}
-          placeholder="Paste your token (ghp_... or github_pat_...)"
+          placeholder="Paste your classic token (ghp_...)"
           className={cn(
             "w-full h-10 px-3 rounded-md border bg-background text-foreground text-sm",
             "placeholder:text-muted-foreground",
@@ -125,16 +125,7 @@ function PATAuthSection() {
       </div>
 
       <p className="text-xs text-muted-foreground">
-        Use a fine-grained token limited to the repos you review{" "}
-        <a
-          href="https://github.com/settings/personal-access-tokens/new"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-foreground hover:underline"
-        >
-          (create →)
-        </a>
-        , or a classic token with{" "}
+        Use a classic token with{" "}
         <code className="px-1 py-0.5 rounded bg-muted font-mono">repo</code>{" "}
         scope{" "}
         <a
@@ -145,7 +136,8 @@ function PATAuthSection() {
         >
           (create →)
         </a>
-        .
+        . Fine-grained tokens aren&apos;t supported because GitHub doesn&apos;t
+        let them read CI checks.
       </p>
     </div>
   );

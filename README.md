@@ -17,7 +17,7 @@ Open http://localhost:3002 (set `PORT` to change it). To update: `git pull && bu
 
 ## Sign in
 
-Use a **personal access token**: GitHub → Settings → Developer settings. It needs `repo` scope. The token stays in your browser's `localStorage`.
+Use a **classic personal access token**: GitHub → Settings → Developer settings. It needs `repo` scope. Fine-grained tokens aren't supported because GitHub doesn't let them read CI checks. The token stays in your browser's `localStorage`.
 
 For Cognito repositories, the PAT must also have SSO configured and authorized for the Cognito organization.
 

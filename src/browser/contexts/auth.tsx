@@ -45,6 +45,12 @@ function getStoredToken(): string | null {
     const token = localStorage.getItem(TOKEN_STORAGE_KEY);
     const expiry = localStorage.getItem(TOKEN_EXPIRY_KEY);
 
+    // Fine-grained tokens were accepted before; send them back to sign-in
+    if (token && isFineGrainedToken(token)) {
+      clearStoredToken();
+      return null;
+    }
+
     // Check if token exists and hasn't expired
     if (token) {
       if (expiry) {
@@ -90,16 +96,13 @@ function clearStoredToken(): void {
 // Provider
 // ============================================================================
 
-/**
- * Classic PATs report their scopes and need full `repo` (not just
- * `public_repo`). Fine-grained PATs report none; their per-repo permissions
- * are enforced by GitHub on each call.
- */
-export function hasRequiredScopes(
-  token: string,
-  scopesHeader: string | null
-): boolean {
-  if (token.startsWith("github_pat_")) return true;
+/** Unsupported: GitHub doesn't let fine-grained PATs read check runs. */
+export function isFineGrainedToken(token: string): boolean {
+  return token.startsWith("github_pat_");
+}
+
+/** Classic PATs need full `repo` (not just `public_repo`). */
+export function hasRequiredScopes(scopesHeader: string | null): boolean {
   const scopes = (scopesHeader ?? "").split(",").map((s) => s.trim());
   return scopes.includes("repo");
 }
@@ -125,13 +128,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       throw new Error("Token cannot be empty");
     }
 
-    // Validate token format (GitHub PAT prefixes)
-    if (
-      !trimmedToken.startsWith("ghp_") &&
-      !trimmedToken.startsWith("github_pat_")
-    ) {
+    if (isFineGrainedToken(trimmedToken)) {
       throw new Error(
-        'Invalid token format. GitHub tokens should start with "ghp_" or "github_pat_"'
+        "Fine-grained tokens can't read CI checks. Please use a classic token with the repo scope."
+      );
+    }
+    if (!trimmedToken.startsWith("ghp_")) {
+      throw new Error(
+        'Invalid token format. Classic GitHub tokens start with "ghp_"'
       );
     }
 
@@ -152,9 +156,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const userData = await response.json();
 
-    if (
-      !hasRequiredScopes(trimmedToken, response.headers.get("x-oauth-scopes"))
-    ) {
+    if (!hasRequiredScopes(response.headers.get("x-oauth-scopes"))) {
       throw new Error(
         'Token is missing the required "repo" scope. Please create a new token with the repo scope.'
       );
