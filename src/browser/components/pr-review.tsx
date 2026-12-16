@@ -1,3 +1,4 @@
+import { findSymbolOnClick, useFindSymbolCursor } from "../lib/find-symbol";
 import { useFindHighlights } from "../lib/find-highlight";
 import React, {
   memo,
@@ -1982,6 +1983,12 @@ const DiffViewer = memo(function DiffViewer({
     }
   }, [findScrollRequest, virtualizer]);
 
+  const updateFindQuery = (query: string) => {
+    setFindQuery(query);
+    setFindIndex(0);
+    setFindScrollRequest((n) => n + 1);
+  };
+
   const stepFind = (direction: number) => {
     if (!findMatches.length) return;
     setFindIndex(
@@ -2370,6 +2377,7 @@ const DiffViewer = memo(function DiffViewer({
     scrollEl.addEventListener("wheel", onWheel, { passive: false });
     return () => scrollEl.removeEventListener("wheel", onWheel);
   }, [viewMode]);
+  useFindSymbolCursor(containerRef);
   useFindHighlights(containerRef, findQuery, findOpen);
   const rafIdRef = useRef<number | null>(null);
 
@@ -2483,11 +2491,7 @@ const DiffViewer = memo(function DiffViewer({
               placeholder="Find in diff"
               className="min-w-0 flex-1 bg-transparent text-sm outline-none"
               value={findQuery}
-              onChange={(event) => {
-                setFindQuery(event.target.value);
-                setFindIndex(0);
-                setFindScrollRequest((n) => n + 1);
-              }}
+              onChange={(event) => updateFindQuery(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === "Enter") {
                   event.preventDefault();
@@ -2555,6 +2559,10 @@ const DiffViewer = memo(function DiffViewer({
             >
               <div
                 ref={containerRef}
+                onClickCapture={findSymbolOnClick(findInputRef, (symbol) => {
+                  setFindOpen(true);
+                  updateFindQuery(symbol);
+                })}
                 className={cn(
                   "relative w-full font-mono text-[0.75rem] [--code-added:theme(colors.green.500)] [--code-removed:theme(colors.orange.600)] diff-line-container",
                   "[&_.diff-line-row]:whitespace-pre [&_.split-diff-line-row]:whitespace-pre [&_[data-find-code]]:whitespace-pre [&_[data-find-code]]:[overflow-wrap:normal]"

@@ -1,3 +1,4 @@
+import { findSymbolOnClick, useFindSymbolCursor } from "../lib/find-symbol";
 import { useFindHighlights } from "../lib/find-highlight";
 import {
   Fragment,
@@ -112,7 +113,13 @@ export const AllFilesDiff = memo(function AllFilesDiff() {
   }, [searchableLines, findQuery]);
   const activeIndex = Math.min(findIndex, matches.length - 1);
   const activeMatch = matches[activeIndex];
+  useFindSymbolCursor(scrollRef);
   useFindHighlights(scrollRef, findQuery, findOpen);
+
+  const updateFindQuery = (query: string) => {
+    setFindQuery(query);
+    setFindIndex(0);
+  };
 
   const stepFind = (direction: number) => {
     if (!matches.length) return;
@@ -184,10 +191,7 @@ export const AllFilesDiff = memo(function AllFilesDiff() {
             placeholder="Find in diff"
             className="min-w-0 flex-1 bg-transparent text-sm outline-none"
             value={findQuery}
-            onChange={(event) => {
-              setFindQuery(event.target.value);
-              setFindIndex(0);
-            }}
+            onChange={(event) => updateFindQuery(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter") {
                 event.preventDefault();
@@ -234,6 +238,10 @@ export const AllFilesDiff = memo(function AllFilesDiff() {
       )}
       <div
         ref={scrollRef}
+        onClickCapture={findSymbolOnClick(findInputRef, (symbol) => {
+          setFindOpen(true);
+          updateFindQuery(symbol);
+        })}
         tabIndex={-1}
         className="flex-1 min-h-0 overflow-auto diff-scrollbar"
       >

@@ -12,6 +12,13 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-16-find-symbol",
+    date: "2026-12-16",
+    title: "Ctrl+click to find a symbol",
+    description:
+      "Ctrl+click a name in code (Cmd+click on Mac) to search the current diff. Press Enter or Shift+Enter to move between matches.",
+  },
+  {
     id: "2026-12-15-toggle-resolved-threads",
     date: "2026-12-15",
     title: "Show or hide all resolved threads in a review",
