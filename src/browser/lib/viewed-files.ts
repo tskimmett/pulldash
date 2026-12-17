@@ -12,7 +12,14 @@ export interface ViewedRecord {
   patch?: string;
   /** PR head commit when viewed; the start of "changes since viewed" */
   at?: string;
+  /** GitHub has this mark too, so its absence there means it was unmarked */
+  synced?: boolean;
+  /** Viewed on GitHub at an older version we have no fingerprint for */
+  stale?: boolean;
 }
+
+/** GitHub's FileViewedState; DISMISSED means changed since last viewed. */
+export type RemoteViewedState = "VIEWED" | "UNVIEWED" | "DISMISSED";
 
 export type ViewedRecords = Record<string, ViewedRecord>;
 
@@ -62,6 +69,7 @@ export function isStillViewed(
   record: ViewedRecord,
   file: PullRequestFile | undefined
 ): boolean {
+  if (record.stale) return false;
   if (!file || (!record.sha && !record.patch)) return true;
   if (record.sha && record.sha === file.sha) return true;
   return record.patch !== undefined && record.patch === hashPatch(file);
@@ -80,6 +88,52 @@ export function deriveViewed(
     else changedSinceViewed.set(filename, record.at);
   }
   return { viewedFiles, changedSinceViewed };
+}
+
+/**
+ * Reconcile local records with GitHub's viewed state for the same head.
+ * GitHub wins, except for marks it never received (made before syncing
+ * existed, or whose request failed): those come back in `toPush`.
+ */
+export function mergeRemoteViewed(
+  records: ViewedRecords,
+  remote: Map<string, RemoteViewedState>,
+  files: PullRequestFile[],
+  headSha: string,
+  /** Files edited locally since `remote` was requested */
+  skip: ReadonlySet<string>
+): { records: ViewedRecords; toPush: string[] } {
+  const merged = { ...records };
+  const toPush: string[] = [];
+  for (const file of files) {
+    const { filename } = file;
+    const state = remote.get(filename);
+    if (!state || skip.has(filename)) continue;
+    const record = records[filename];
+    const fingerprinted = !!record && !!(record.sha || record.patch);
+    const current = !!record && isStillViewed(record, file);
+
+    if (state === "VIEWED") {
+      merged[filename] = {
+        ...(current && fingerprinted ? record : recordView(file, headSha)),
+        synced: true,
+      };
+    } else if (record && current && !record.synced) {
+      // A mark without a fingerprint can't outrank GitHub seeing a change.
+      if (state === "DISMISSED" && !fingerprinted) {
+        merged[filename] = { stale: true, synced: true };
+      } else {
+        toPush.push(filename);
+      }
+    } else if (state === "DISMISSED") {
+      // Keep an existing record: it knows which commit was viewed, and may
+      // recognize a rebase that left the change itself untouched.
+      merged[filename] = record ?? { stale: true, synced: true };
+    } else if (record?.synced) {
+      delete merged[filename];
+    }
+  }
+  return { records: merged, toPush };
 }
 
 /** Reads both the current format and the legacy array of filenames. */

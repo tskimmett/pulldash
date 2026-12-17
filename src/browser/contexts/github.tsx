@@ -57,6 +57,7 @@ import {
 } from "../lib/pr-fingerprint";
 import { addConditionalRequests, hasStatus } from "../lib/conditional-requests";
 import { normalizeCopilotLogins, toApiLogin } from "../lib/copilot";
+import type { RemoteViewedState } from "../lib/viewed-files";
 
 // Re-export types
 // Extended PullRequest with body_html from GitHub's HTML media type
@@ -3427,6 +3428,78 @@ function createGitHubStore() {
     );
   }
 
+  /** The viewer's per-file viewed state, and the head commit it's for. */
+  async function getViewedStates(
+    owner: string,
+    repo: string,
+    number: number
+  ): Promise<{ headSha: string; states: Map<string, RemoteViewedState> }> {
+    if (!gql) throw new Error("Not initialized");
+
+    const states = new Map<string, RemoteViewedState>();
+    let cursor: string | null = null;
+    while (true) {
+      const data: {
+        repository: {
+          pullRequest: {
+            headRefOid: string;
+            files: {
+              pageInfo: { hasNextPage: boolean; endCursor: string | null };
+              nodes: Array<{
+                path: string;
+                viewerViewedState: RemoteViewedState;
+              }>;
+            } | null;
+          };
+        };
+      } = await gql.query(
+        `
+        query ($owner: String!, $repo: String!, $number: Int!, $cursor: String) {
+          repository(owner: $owner, name: $repo) {
+            pullRequest(number: $number) {
+              headRefOid
+              files(first: 100, after: $cursor) {
+                pageInfo { hasNextPage endCursor }
+                nodes { path viewerViewedState }
+              }
+            }
+          }
+        }
+      `,
+        { owner, repo, number, cursor }
+      );
+      const { headRefOid, files } = data.repository.pullRequest;
+      for (const f of files?.nodes ?? [])
+        states.set(f.path, f.viewerViewedState);
+      if (!files?.pageInfo.hasNextPage || !files.pageInfo.endCursor) {
+        return { headSha: headRefOid, states };
+      }
+      cursor = files.pageInfo.endCursor;
+    }
+  }
+
+  /** Mark files viewed (true) or unviewed (false) in a single request. */
+  async function setFilesViewed(
+    pullRequestId: string,
+    changes: Array<[path: string, viewed: boolean]>
+  ): Promise<void> {
+    if (!octokit) throw new Error("Not initialized");
+    const params = changes.map((_, i) => `$p${i}: String!`).join(", ");
+    const fields = changes.map(([, viewed], i) => {
+      const name = viewed ? "markFileAsViewed" : "unmarkFileAsViewed";
+      return `m${i}: ${name}(input: { pullRequestId: $id, path: $p${i} }) { clientMutationId }`;
+    });
+    // Not through gql: its mutations drop cached review threads, which
+    // viewed state doesn't affect.
+    await octokit.graphql(
+      `mutation ($id: ID!, ${params}) { ${fields.join("\n")} }`,
+      {
+        id: pullRequestId,
+        ...Object.fromEntries(changes.map(([path], i) => [`p${i}`, path])),
+      }
+    );
+  }
+
   async function getPendingReview(
     owner: string,
     repo: string,
@@ -3773,6 +3846,8 @@ function createGitHubStore() {
     getReviewThreads,
     resolveThread,
     unresolveThread,
+    getViewedStates,
+    setFilesViewed,
     getPendingReview,
     addPendingComment,
     deletePendingComment,

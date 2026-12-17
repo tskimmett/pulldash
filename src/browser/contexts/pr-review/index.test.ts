@@ -57,6 +57,7 @@ function createMockGitHubStore(): GitHubStore {
     markReadyForReview: async () => {},
     approveWorkflowRun: async () => {},
     updateBranch: async () => {},
+    setFilesViewed: async () => {},
   } as unknown as GitHubStore;
 }
 
@@ -494,6 +495,62 @@ test("a push that changes a viewed file un-views it until it's viewed again", ()
   state = store.getSnapshot();
   expect(state.viewedFiles.has("src/index.ts")).toBe(true);
   expect(state.changedSinceViewed.has("src/index.ts")).toBe(false);
+});
+
+test("syncViewed loads GitHub's viewed state and sends marks it lacks", async () => {
+  storage.set("pr-test-repo-1-viewed", JSON.stringify(["README.md"]));
+  const sent: Array<[string, boolean]> = [];
+  const remote = Promise.withResolvers<{
+    headSha: string;
+    states: Map<string, string>;
+  }>();
+  const written = Promise.withResolvers<void>();
+  const store = new PRReviewStore(
+    {
+      ...createMockGitHubStore(),
+      getViewedStates: () => remote.promise,
+      setFilesViewed: async (
+        _id: string,
+        changes: Array<[string, boolean]>
+      ) => {
+        sent.push(...changes);
+        if (sent.some(([f]) => f === "README.md")) written.resolve();
+      },
+    } as unknown as GitHubStore,
+    {
+      pr: createMockPR(),
+      files: ["src/index.ts", "src/utils.ts", "README.md"].map(createMockFile),
+      comments: [],
+      owner: "test",
+      repo: "repo",
+      viewerPermission: "WRITE",
+    }
+  );
+
+  const synced = store.syncViewed();
+  // Let the sync start its read, then toggle while it's in flight
+  await Promise.resolve();
+  store.toggleViewed("src/utils.ts");
+  remote.resolve({
+    headSha: "abc123",
+    states: new Map([
+      ["src/index.ts", "VIEWED"],
+      ["src/utils.ts", "UNVIEWED"],
+      ["README.md", "UNVIEWED"],
+    ]),
+  });
+  await synced;
+  await written.promise;
+
+  expect([...store.getSnapshot().viewedFiles].sort()).toEqual([
+    "README.md",
+    "src/index.ts",
+    "src/utils.ts",
+  ]);
+  expect(sent).toEqual([
+    ["src/utils.ts", true],
+    ["README.md", true],
+  ]);
 });
 
 test("toggleViewed unmarks viewed file", () => {

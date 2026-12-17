@@ -27,6 +27,7 @@ import {
 } from "@/browser/lib/review-range";
 import {
   deriveViewed,
+  mergeRemoteViewed,
   parseViewedRecords,
   recordView,
   type ViewedRecords,
@@ -507,6 +508,13 @@ export class PRReviewStore {
   private semanticUnsubscribe: (() => void) | null = null;
   private diffRangeRequestId = 0;
   private viewedRecords: ViewedRecords = {};
+  // Viewed changes not yet sent to GitHub (latest per file wins)
+  private viewedWrites = new Map<string, boolean>();
+  private viewedFlush = Promise.resolve();
+  private viewedFlushing = false;
+  // Files toggled since the current sync read GitHub's state
+  private viewedEdits = new Set<string>();
+  private viewedSyncId = 0;
 
   constructor(
     github: GitHubStore,
@@ -882,6 +890,7 @@ export class PRReviewStore {
   /**
    * Mark files viewed (fingerprinting the PR's full-diff version, even while
    * a narrowed range is showing) or unviewed, then persist and re-derive.
+   * Shown immediately; GitHub is updated in the background.
    */
   private setViewed(
     filenames: string[],
@@ -902,6 +911,13 @@ export class PRReviewStore {
         delete records[filename];
       }
     }
+    this.saveViewedRecords(records);
+    this.set({ ...deriveViewed(records, this.state.allFiles), ...extra });
+    for (const filename of filenames) this.viewedEdits.add(filename);
+    this.queueViewedWrites(filenames, viewed);
+  }
+
+  private saveViewedRecords(records: ViewedRecords) {
     this.viewedRecords = records;
     try {
       localStorage.setItem(
@@ -909,8 +925,71 @@ export class PRReviewStore {
         JSON.stringify(records)
       );
     } catch {}
-    this.set({ ...deriveViewed(records, this.state.allFiles), ...extra });
   }
+
+  private queueViewedWrites(filenames: string[], viewed: boolean) {
+    // GitHub rejects paths outside the PR's full diff.
+    const known = new Set(this.state.allFiles.map((f) => f.filename));
+    for (const filename of filenames) {
+      if (known.has(filename)) this.viewedWrites.set(filename, viewed);
+    }
+    if (!this.viewedFlushing) this.viewedFlush = this.flushViewedWrites();
+  }
+
+  /** One request at a time, so quick toggles land in order. */
+  private async flushViewedWrites() {
+    this.viewedFlushing = true;
+    while (this.viewedWrites.size > 0) {
+      const batch = [...this.viewedWrites].slice(0, 50);
+      for (const [filename] of batch) this.viewedWrites.delete(filename);
+      try {
+        await this.github.setFilesViewed(this.state.pr.node_id, batch);
+      } catch (error) {
+        // Marks stay unsynced, so the next syncViewed sends them again.
+        console.error("Failed to save viewed files to GitHub:", error);
+        continue;
+      }
+      const records = { ...this.viewedRecords };
+      for (const [filename, viewed] of batch) {
+        if (viewed && records[filename] && !this.viewedWrites.has(filename)) {
+          records[filename] = { ...records[filename], synced: true };
+        }
+      }
+      this.saveViewedRecords(records);
+    }
+    // Cleared in the same tick as the loop's last check, so a write queued
+    // right after it starts a new flush instead of being stranded.
+    this.viewedFlushing = false;
+  }
+
+  /** Load viewed state from GitHub and send it any marks it's missing. */
+  syncViewed = async (): Promise<void> => {
+    const syncId = ++this.viewedSyncId;
+    const { owner, repo, pr } = this.state;
+    try {
+      await this.viewedFlush;
+      if (syncId !== this.viewedSyncId) return;
+      this.viewedEdits.clear();
+      const remote = await this.github.getViewedStates(owner, repo, pr.number);
+      if (syncId !== this.viewedSyncId) return;
+      // State for a commit we aren't showing; a newer head syncs again.
+      if (remote.headSha !== this.state.pr.head.sha) return;
+
+      const { allFiles } = this.state;
+      const { records, toPush } = mergeRemoteViewed(
+        this.viewedRecords,
+        remote.states,
+        allFiles,
+        remote.headSha,
+        this.viewedEdits
+      );
+      this.saveViewedRecords(records);
+      this.set(deriveViewed(records, allFiles));
+      this.queueViewedWrites(toPush, true);
+    } catch (error) {
+      console.error("Failed to load viewed files from GitHub:", error);
+    }
+  };
 
   private persistPendingComments(pendingComments: LocalPendingComment[]) {
     try {
@@ -4040,6 +4119,7 @@ export function PRReviewProvider({
   // Load PR data after store creation
   useEffect(() => {
     storeRef.current?.loadPRData();
+    void storeRef.current?.syncViewed();
   }, []);
 
   // Sync PR and files from props: the page may first render a cached copy
@@ -4053,6 +4133,7 @@ export function PRReviewProvider({
     if (loadedHeadSha.current !== pr.head.sha) {
       loadedHeadSha.current = pr.head.sha;
       store.loadPRData();
+      void store.syncViewed();
     }
   }, [pr]);
 

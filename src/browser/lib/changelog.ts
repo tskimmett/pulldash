@@ -12,6 +12,13 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-17-sync-viewed-files",
+    date: "2026-12-17",
+    title: "Viewed files sync with GitHub",
+    description:
+      "Files you mark viewed here are marked viewed on GitHub, and files you viewed on GitHub show as viewed here. Existing marks are sent to GitHub when you open the pull request.",
+  },
+  {
     id: "2026-12-16-find-symbol",
     date: "2026-12-16",
     title: "Ctrl+click to find a symbol",
