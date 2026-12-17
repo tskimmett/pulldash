@@ -834,14 +834,18 @@ export const PROverview = memo(function PROverview() {
 
   // Fetch comment reactions when conversation loads
   useEffect(() => {
+    let cancelled = false;
     const fetchCommentReactions = async () => {
       for (const comment of conversation) {
+        if (cancelled || store.memory.signal.aborted) return;
         try {
           const commentReactions = await github.getCommentReactions(
+            store.memory,
             owner,
             repo,
             comment.id
           );
+          if (cancelled) return;
           setReactions((prev) => ({
             ...prev,
             [`comment-${comment.id}`]: commentReactions,
@@ -857,7 +861,10 @@ export const PROverview = memo(function PROverview() {
     if (conversation.length > 0) {
       fetchCommentReactions();
     }
-  }, [github, owner, repo, conversation]);
+    return () => {
+      cancelled = true;
+    };
+  }, [store, github, owner, repo, conversation]);
 
   const handleAddCommentReaction = useCallback(
     async (commentId: number, content: ReactionContent) => {
@@ -2725,6 +2732,7 @@ function ReviewThreadBox({
   const [submitting, setSubmitting] = useState(false);
   const [resolving, setResolving] = useState(false);
   const [showReplyBox, setShowReplyBox] = useState(false);
+  const memory = usePRReviewStore().memory;
   const [parsedDiff, setParsedDiff] = useState<ParsedDiff | null>(null);
   const comments = thread.comments.nodes;
   const firstComment = comments[0];
@@ -2745,10 +2753,12 @@ function ReviewThreadBox({
       return;
     }
 
-    parseDiffCached(diffHunk, filePath)
-      .then(setParsedDiff)
+    parseDiffCached(memory, diffHunk, filePath)
+      .then((diff) => {
+        if (!memory.signal.aborted) setParsedDiff(diff);
+      })
       .catch(console.error);
-  }, [diffHunk, filePath]);
+  }, [memory, diffHunk, filePath]);
 
   // GitHub's diffHunk spans from the top of the hunk to the commented line;
   // show only the commented range plus a few lines of context, like GitHub

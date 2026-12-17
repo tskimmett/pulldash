@@ -15,7 +15,8 @@ import {
   carryOverRecoveredPatches,
   recoverPatches,
 } from "../lib/recover-patches";
-import { diffService } from "../lib/diff";
+import { ReviewMemory } from "../lib/review-memory";
+import { diffService, releaseDiffs } from "../lib/diff";
 import {
   COMPARE_FILE_LIMIT,
   rangeFromTrees,
@@ -33,7 +34,7 @@ import {
   type DismissReason,
 } from "../lib/code-scanning";
 import { openPersistentStore } from "../lib/persistent-cache";
-import { RequestCache } from "../lib/request-cache";
+import { RequestCache, cacheKeyMatches } from "../lib/request-cache";
 import {
   discoverStacks,
   MAX_STACK_CHILDREN,
@@ -637,7 +638,9 @@ type Listener = () => void;
 // GitHub Store - Combines API client + state management
 // ============================================================================
 
-function createGitHubStore() {
+export function createGitHubStore(
+  createClient = (token: string) => new Octokit({ auth: token })
+) {
   let state: GitHubState = {
     ready: false,
     error: null,
@@ -658,6 +661,34 @@ function createGitHubStore() {
   const listeners = new Set<Listener>();
   const persistent = openPersistentStore();
   const cache = new RequestCache(persistent);
+  const reviews = new Map<string, ReviewMemory>();
+
+  function reviewMemory(owner: string, repo: string, number: number) {
+    const key = prKey(owner, repo, number);
+    let memory = reviews.get(key);
+    if (!memory) {
+      memory = new ReviewMemory(key);
+      reviews.set(key, memory);
+    }
+    return memory;
+  }
+
+  function releaseReview(owner: string, repo: string, number: number) {
+    const prefix = prKey(owner, repo, number);
+    const memory = reviews.get(prefix);
+    reviews.delete(prefix);
+    const matches = (key: string) => {
+      if (cacheKeyMatches(key, prefix)) return true;
+      if (!memory?.keys.has(key)) return false;
+      for (const other of reviews.values())
+        if (other.keys.has(key)) return false;
+      return true;
+    };
+    cache.release(matches);
+    releaseDiffs(matches);
+    memory?.close();
+  }
+
   removeLegacyLocalStorageCache();
   // Review threads change through GraphQL mutations that don't name the PR.
   const invalidateReviewThreads = () => cache.invalidate(isReviewThreadsKey);
@@ -755,7 +786,7 @@ function createGitHubStore() {
   }
 
   function initialize(token: string) {
-    octokit = new Octokit({ auth: token });
+    octokit = createClient(token);
     wrapOctokitWithHooks(octokit);
     gql = new GraphQLClient(octokit, invalidateReviewThreads);
 
@@ -768,6 +799,9 @@ function createGitHubStore() {
   function reset() {
     octokit = null;
     gql = null;
+    for (const review of reviews.values()) review.close();
+    reviews.clear();
+    releaseDiffs(() => true);
     cache.invalidate();
     setState({
       ready: false,
@@ -1087,10 +1121,30 @@ function createGitHubStore() {
     return `${owner}/${repo}/${number}`;
   }
 
+  // Poll only while a review is mounted. A new subscription after closing
+  // the same PR must not receive results from the previous visit.
+  const checkSubscribers = new Map<string, { count: number }>();
+
+  function watchPRChecks(owner: string, repo: string, number: number) {
+    const key = getPRCheckKey(owner, repo, number);
+    const subscribers = checkSubscribers.get(key) ?? { count: 0 };
+    checkSubscribers.set(key, subscribers);
+    if (++subscribers.count === 1) void fetchPRChecks(owner, repo, number);
+    return () => {
+      if (--subscribers.count > 0) return;
+      checkSubscribers.delete(key);
+      const prChecks = new Map(state.prChecks);
+      prChecks.delete(key);
+      setState({ prChecks });
+    };
+  }
+
   async function fetchPRChecks(owner: string, repo: string, number: number) {
     if (!octokit) return;
 
     const key = getPRCheckKey(owner, repo, number);
+    const subscribers = checkSubscribers.get(key);
+    if (!subscribers) return;
 
     setState((s) => {
       const newChecks = new Map(s.prChecks);
@@ -1104,6 +1158,10 @@ function createGitHubStore() {
 
     try {
       const prData = await getPR(owner, repo, number);
+      if (checkSubscribers.get(key) !== subscribers) return;
+      const memory = reviewMemory(owner, repo, number);
+      memory.track(cacheKeys.checks(owner, repo, prData.head.sha));
+      memory.track(cacheKeys.workflowRuns(owner, repo, prData.head.sha));
       const [checksData, workflowRunsData] = await Promise.all([
         getPRChecksForSha(owner, repo, prData.head.sha),
         getWorkflowRunsForSha(owner, repo, prData.head.sha).catch(() => ({
@@ -1111,6 +1169,7 @@ function createGitHubStore() {
         })),
       ]);
 
+      if (checkSubscribers.get(key) !== subscribers) return;
       const checkRuns = checksData.checkRuns || [];
       const statuses = checksData.status?.statuses || [];
 
@@ -1191,6 +1250,7 @@ function createGitHubStore() {
         return { prChecks: newChecks };
       });
     } catch {
+      if (checkSubscribers.get(key) !== subscribers) return;
       setState((s) => {
         const newChecks = new Map(s.prChecks);
         newChecks.set(key, {
@@ -1411,6 +1471,7 @@ function createGitHubStore() {
    * line up with the PR's patches.
    */
   async function getMergeBase(
+    memory: ReviewMemory,
     owner: string,
     repo: string,
     baseSha: string,
@@ -1419,6 +1480,7 @@ function createGitHubStore() {
     if (!octokit) throw new Error("Not initialized");
 
     const cacheKey = `merge-base:${owner}/${repo}/${baseSha}...${headSha}`;
+    memory.track(cacheKey);
     const cached = cache.get<string>(cacheKey, Infinity);
     if (cached) return cached;
 
@@ -1455,15 +1517,18 @@ function createGitHubStore() {
     if (!octokit) throw new Error("Not initialized");
     if (!files.some((file) => !file.patch && file.changes > 0)) return files;
 
+    const memory = reviewMemory(owner, repo, pr.number);
     try {
       const recovered = await recoverPatches(
         files,
-        await getMergeBase(owner, repo, pr.base.sha, pr.head.sha),
+        await getMergeBase(memory, owner, repo, pr.base.sha, pr.head.sha),
         pr.head.sha,
-        (path, ref) => getFileContent(owner, repo, path, ref, false),
+        (path, ref) => getFileContent(memory, owner, repo, path, ref, false),
         (oldContent, newContent) =>
-          diffService.generatePatch(oldContent, newContent)
+          diffService.generatePatch(oldContent, newContent),
+        memory.signal
       );
+      if (memory.signal.aborted) return files;
       // Only store against the file list it was built from
       const cacheKey = cacheKeys.prFiles(owner, repo, pr.number);
       if (cache.getStale<PullRequestFile[]>(cacheKey)?.data === files) {
@@ -1471,7 +1536,8 @@ function createGitHubStore() {
       }
       return recovered;
     } catch (error) {
-      console.error("Could not recover omitted pull request patches", error);
+      if (!memory.signal.aborted)
+        console.error("Could not recover omitted pull request patches", error);
       return files;
     }
   }
@@ -1485,6 +1551,7 @@ function createGitHubStore() {
    * branch between the two commits are left out (see rebase-range.ts).
    */
   async function getCompareFiles(
+    memory: ReviewMemory,
     owner: string,
     repo: string,
     startSha: string,
@@ -1493,9 +1560,11 @@ function createGitHubStore() {
   ): Promise<RangeFile[] | null> {
     if (!octokit) throw new Error("Not initialized");
 
-    const cacheKey = `compare:${owner}/${repo}/${startSha}...${headSha}${
+    // Range reconstruction depends on this review’s file requests.
+    const cacheKey = `${memory.prefix}:compare:${owner}/${repo}/${startSha}...${headSha}${
       baseSha ? `:rebased:${baseSha}` : ""
     }`;
+    memory.signal.throwIfAborted();
 
     const cached = cache.get<RangeFile[]>(cacheKey);
     if (cached) return cached;
@@ -1503,11 +1572,18 @@ function createGitHubStore() {
     const pending = cache.getPending<RangeFile[] | null>(cacheKey);
     if (pending) return pending;
 
+    const controller = new AbortController();
     // Files are listed in full (up to 300) on the first page only.
     const compare = async (basehead: string) => {
       const { data } = await octokit!.request(
         "GET /repos/{owner}/{repo}/compare/{basehead}",
-        { owner, repo, basehead, per_page: 1 }
+        {
+          owner,
+          repo,
+          basehead,
+          per_page: 1,
+          request: { signal: controller.signal },
+        }
       );
       return { files: data.files ?? [], mergeBase: data.merge_base_commit.sha };
     };
@@ -1520,7 +1596,7 @@ function createGitHubStore() {
     ): Promise<RangeFile[] | null> => {
       const trees = await Promise.all(
         [oldMergeBase, startSha, newMergeBase, headSha].map((sha) =>
-          getTree(owner, repo, sha)
+          getTree(memory, owner, repo, sha)
         )
       );
       if (trees.some((tree) => !tree)) return null;
@@ -1532,7 +1608,7 @@ function createGitHubStore() {
         endSha: headSha,
         oldMergeBase,
         newMergeBase,
-        getBlobs: (requests) => getBlobs(owner, repo, requests),
+        getBlobs: (requests) => getBlobs(memory, owner, repo, requests),
         rebase: (baseOld, ours, baseNew, head) =>
           diffService.rebasePatch(baseOld, ours, baseNew, head),
       });
@@ -1588,12 +1664,14 @@ function createGitHubStore() {
             endSha: headSha,
             oldMergeBase,
             newMergeBase,
-            getContent: (path, ref) => getFileContent(owner, repo, path, ref),
+            getContent: (path, ref) =>
+              getFileContent(memory, owner, repo, path, ref),
             rebase: (baseOld, ours, baseNew, head) =>
               diffService.rebasePatch(baseOld, ours, baseNew, head),
           });
         }
       } catch (error) {
+        memory.signal.throwIfAborted();
         console.error("Could not separate base branch changes", error);
       }
 
@@ -1601,26 +1679,30 @@ function createGitHubStore() {
         files,
         startSha,
         headSha,
-        (path, ref) => getFileContent(owner, repo, path, ref, false),
+        (path, ref) => getFileContent(memory, owner, repo, path, ref, false),
         (oldContent, newContent) =>
-          diffService.generatePatch(oldContent, newContent)
+          diffService.generatePatch(oldContent, newContent),
+        memory.signal
       );
+      memory.signal.throwIfAborted();
       cache.set(cacheKey, recovered);
       return recovered;
     })();
 
-    cache.setPending(cacheKey, promise);
+    cache.setPending(cacheKey, promise, controller);
     return promise;
   }
 
   /** Blob oids by path for a commit, or null when GitHub truncates it. */
   async function getTree(
+    memory: ReviewMemory,
     owner: string,
     repo: string,
     sha: string
   ): Promise<Tree | null> {
     if (!octokit) throw new Error("Not initialized");
     const cacheKey = `tree:${owner}/${repo}/${sha}`;
+    memory.track(cacheKey);
     const cached = cache.get<Tree>(cacheKey, Infinity);
     if (cached) return cached;
     const pending = cache.getPending<Tree | null>(cacheKey);
@@ -1650,6 +1732,7 @@ function createGitHubStore() {
    * GraphQL truncates are fetched in full by path.
    */
   async function getBlobs(
+    memory: ReviewMemory,
     owner: string,
     repo: string,
     requests: BlobRequest[]
@@ -1660,7 +1743,7 @@ function createGitHubStore() {
     for (const request of requests) {
       if (!/^[0-9a-f]{40,64}$/.test(request.oid)) continue;
       const cached = cache.get<{ text: string | null }>(
-        `blob:${owner}/${repo}/${request.oid}`,
+        memory.track(`blob:${owner}/${repo}/${request.oid}`),
         Infinity
       );
       if (cached) result.set(request.oid, cached.text);
@@ -1681,6 +1764,7 @@ function createGitHubStore() {
     await Promise.all(
       Array.from({ length: Math.min(4, chunks.length) }, async () => {
         while (next < chunks.length) {
+          memory.signal.throwIfAborted();
           const chunk = chunks[next++];
           const fields = chunk
             .map(
@@ -1704,6 +1788,7 @@ function createGitHubStore() {
                 ? null
                 : blob.isTruncated || blob.text === null
                   ? await getFileContent(
+                      memory,
                       owner,
                       repo,
                       request.path,
@@ -1712,6 +1797,7 @@ function createGitHubStore() {
                     )
                   : blob.text;
               // Wrapped so a binary blob's null isn't read as a cache miss
+              memory.signal.throwIfAborted();
               cache.set(`blob:${owner}/${repo}/${request.oid}`, { text });
               result.set(request.oid, text);
             })
@@ -2580,6 +2666,7 @@ function createGitHubStore() {
     | "eyes";
 
   async function getIssueReactions(
+    memory: ReviewMemory,
     owner: string,
     repo: string,
     issueNumber: number
@@ -2588,6 +2675,7 @@ function createGitHubStore() {
 
     const cacheKey = `reactions:issue:${owner}/${repo}/${issueNumber}`;
 
+    memory.track(cacheKey);
     const cached = cache.get<components["schemas"]["reaction"][]>(
       cacheKey,
       30_000
@@ -2604,7 +2692,7 @@ function createGitHubStore() {
       }
     );
 
-    cache.set(cacheKey, data);
+    if (!memory.signal.aborted) cache.set(cacheKey, data);
     return data;
   }
 
@@ -2652,6 +2740,7 @@ function createGitHubStore() {
   }
 
   async function getCommentReactions(
+    memory: ReviewMemory,
     owner: string,
     repo: string,
     commentId: number
@@ -2660,6 +2749,7 @@ function createGitHubStore() {
 
     const cacheKey = `reactions:comment:${owner}/${repo}/${commentId}`;
 
+    memory.track(cacheKey);
     const cached = cache.get<components["schemas"]["reaction"][]>(
       cacheKey,
       30_000
@@ -2676,7 +2766,7 @@ function createGitHubStore() {
       }
     );
 
-    cache.set(cacheKey, data);
+    if (!memory.signal.aborted) cache.set(cacheKey, data);
     return data;
   }
 
@@ -2725,6 +2815,7 @@ function createGitHubStore() {
 
   // Pull Request Review Comment Reactions (different from issue comments)
   async function getReviewCommentReactions(
+    memory: ReviewMemory,
     owner: string,
     repo: string,
     commentId: number
@@ -2733,6 +2824,7 @@ function createGitHubStore() {
 
     const cacheKey = `reactions:review-comment:${owner}/${repo}/${commentId}`;
 
+    memory.track(cacheKey);
     const cached = cache.get<components["schemas"]["reaction"][]>(
       cacheKey,
       30_000
@@ -2749,7 +2841,7 @@ function createGitHubStore() {
       }
     );
 
-    cache.set(cacheKey, data);
+    if (!memory.signal.aborted) cache.set(cacheKey, data);
     return data;
   }
 
@@ -2976,6 +3068,7 @@ function createGitHubStore() {
   }
 
   async function getFileContent(
+    memory: ReviewMemory,
     owner: string,
     repo: string,
     path: string,
@@ -2983,7 +3076,7 @@ function createGitHubStore() {
     allowMissing = true
   ): Promise<string> {
     try {
-      return await loadFileContent(owner, repo, path, ref);
+      return await loadFileContent(memory, owner, repo, path, ref);
     } catch (error: unknown) {
       if (allowMissing && hasStatus(error, 404)) return "";
       throw error;
@@ -2991,6 +3084,7 @@ function createGitHubStore() {
   }
 
   async function loadFileContent(
+    memory: ReviewMemory,
     owner: string,
     repo: string,
     path: string,
@@ -2999,6 +3093,7 @@ function createGitHubStore() {
     if (!octokit) throw new Error("Not initialized");
 
     const cacheKey = `file:${owner}/${repo}/${ref}/${path}`;
+    memory.track(cacheKey);
     const immutable = isCommitSha(ref);
 
     const cached = cache.get<string>(cacheKey, immutable ? Infinity : 300_000);
@@ -3007,11 +3102,13 @@ function createGitHubStore() {
     const pending = cache.getPending<string>(cacheKey);
     if (pending) return pending;
 
+    const controller = new AbortController();
     const promise = (async () => {
       if (immutable) {
         const stored = await cache.peek<string>(cacheKey);
         if (stored) return stored.data;
       }
+      controller.signal.throwIfAborted();
       const response = await octokit!.request(
         "GET /repos/{owner}/{repo}/contents/{path}",
         {
@@ -3019,9 +3116,11 @@ function createGitHubStore() {
           repo,
           path,
           ref,
+          request: { signal: controller.signal },
           headers: { Accept: "application/vnd.github.raw+json" },
         }
       );
+      controller.signal.throwIfAborted();
       const content = response.data as unknown as string;
       cache.set(
         cacheKey,
@@ -3031,7 +3130,7 @@ function createGitHubStore() {
       return content;
     })();
 
-    cache.setPending(cacheKey, promise);
+    cache.setPending(cacheKey, promise, controller);
     return promise;
   }
 
@@ -3776,6 +3875,9 @@ function createGitHubStore() {
     fetchPRList,
     refreshPRList,
     fetchPRChecks,
+    watchPRChecks,
+    reviewMemory,
+    releaseReview,
     refreshAllPRChecks,
     getPRCheckKey,
     // API methods
@@ -3980,10 +4082,8 @@ export function usePRChecks(owner: string, repo: string, number: number) {
   const checkState = useGitHubSelector((s) => s.prChecks.get(key));
 
   useEffect(() => {
-    if (ready && !checkState?.lastFetchedAt) {
-      store.fetchPRChecks(owner, repo, number);
-    }
-  }, [ready, store, owner, repo, number, checkState?.lastFetchedAt]);
+    if (ready) return store.watchPRChecks(owner, repo, number);
+  }, [ready, store, owner, repo, number]);
 
   return {
     status: checkState?.status || null,

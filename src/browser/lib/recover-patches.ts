@@ -31,13 +31,14 @@ export async function recoverPatches(
   makePatch: (
     oldContent: string,
     newContent: string
-  ) => Promise<string | undefined>
+  ) => Promise<string | undefined>,
+  signal?: AbortSignal
 ): Promise<PullRequestFile[]> {
   const result = [...files];
   let next = 0;
   await Promise.all(
     Array.from({ length: Math.min(4, files.length) }, async () => {
-      while (next < files.length) {
+      while (!signal?.aborted && next < files.length) {
         const index = next++;
         const file = files[index];
         if (file.patch || file.changes === 0) continue;
@@ -48,9 +49,11 @@ export async function recoverPatches(
               : getContent(file.previous_filename ?? file.filename, baseRef),
             file.status === "removed" ? "" : getContent(file.filename, headRef),
           ]);
+          if (signal?.aborted) return;
           const patch = await makePatch(oldContent, newContent);
           if (patch) result[index] = { ...file, patch };
         } catch (error) {
+          if (signal?.aborted) return;
           console.error(`Could not recover diff for ${file.filename}`, error);
         }
       }

@@ -95,3 +95,26 @@ test("carryOverRecoveredPatches reuses patches only for identical changes", () =
     "@@ -1 +1 @@\n-e\n+f",
   ]);
 });
+
+test("closing a review stops patch recovery before dispatching more work", async () => {
+  const controller = new AbortController();
+  let requests = 0;
+  let patches = 0;
+  await recoverPatches(
+    Array.from({ length: 10 }, () => file({ status: "added" })),
+    "base",
+    "head",
+    async () => {
+      requests++;
+      controller.abort();
+      return "text";
+    },
+    async () => {
+      patches++;
+      return "patch";
+    },
+    controller.signal
+  );
+  expect(requests).toBe(1);
+  expect(patches).toBe(0);
+});

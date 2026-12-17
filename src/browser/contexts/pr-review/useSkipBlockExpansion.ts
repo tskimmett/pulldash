@@ -15,6 +15,7 @@ export type ExpandDirection = "up" | "down" | "all";
 
 export function useSkipBlockExpansion() {
   const store = usePRReviewStore();
+  const memory = usePRReviewStore().memory;
   const github = useGitHub();
   const owner = usePRReviewSelector((s) => s.owner);
   const repo = usePRReviewSelector((s) => s.repo);
@@ -46,6 +47,7 @@ export function useSkipBlockExpansion() {
       try {
         // Fetch the file content from the head commit
         const content = await github.getFileContent(
+          memory,
           owner,
           repo,
           selectedFile,

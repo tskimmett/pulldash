@@ -1,6 +1,6 @@
 import { memo, useEffect, useState } from "react";
 import { useGitHub } from "../contexts/github";
-import { usePRReviewSelector } from "../contexts/pr-review";
+import { usePRReviewStore, usePRReviewSelector } from "../contexts/pr-review";
 import { Markdown } from "../ui/markdown";
 import { Skeleton } from "../ui/skeleton";
 
@@ -10,6 +10,7 @@ export const MarkdownFilePreview = memo(function MarkdownFilePreview({
 }: {
   filename: string;
 }) {
+  const memory = usePRReviewStore().memory;
   const github = useGitHub();
   const owner = usePRReviewSelector((s) => s.owner);
   const repo = usePRReviewSelector((s) => s.repo);
@@ -24,7 +25,7 @@ export const MarkdownFilePreview = memo(function MarkdownFilePreview({
   useEffect(() => {
     let cancelled = false;
     github
-      .getFileContent(owner, repo, filename, ref, false)
+      .getFileContent(memory, owner, repo, filename, ref, false)
       .then((content) => !cancelled && setState({ key, content }))
       .catch((error) => {
         console.error("Failed to load markdown preview:", error);
@@ -33,7 +34,7 @@ export const MarkdownFilePreview = memo(function MarkdownFilePreview({
     return () => {
       cancelled = true;
     };
-  }, [github, owner, repo, filename, ref, key]);
+  }, [memory, github, owner, repo, filename, ref, key]);
 
   const current = state?.key === key ? state : null;
 

@@ -501,6 +501,16 @@ export class PRReviewStore {
   private listeners = new Set<Listener>();
   private storageKey: string;
   private github: GitHubStore;
+
+  private reviewMemory?: ReturnType<GitHubStore["reviewMemory"]>;
+  get memory() {
+    const { owner, repo, pr } = this.state;
+    return (this.reviewMemory ??= this.github.reviewMemory(
+      owner,
+      repo,
+      pr.number
+    ));
+  }
   // Track recently approved workflow IDs to filter out stale API responses
   private recentlyApprovedWorkflowIds = new Set<number>();
   // Semantic analysis job tracking (SSE subscription lifecycle)
@@ -1297,7 +1307,14 @@ export class PRReviewStore {
     const load =
       fetchFiles ??
       ((start: string, head: string) =>
-        this.github.getCompareFiles(owner, repo, start, head, pr.base.sha));
+        this.github.getCompareFiles(
+          this.memory,
+          owner,
+          repo,
+          start,
+          head,
+          pr.base.sha
+        ));
 
     let files: PullRequestFile[] | null;
     try {
@@ -3359,11 +3376,16 @@ export class PRReviewStore {
   loadPRData = async (): Promise<void> => {
     const { owner, repo, pr } = this.state;
 
+    const memory = this.memory;
+    if (memory.signal.aborted) return;
+    memory.track(cacheKeys.checks(owner, repo, pr.head.sha));
+    memory.track(cacheKeys.workflowRuns(owner, repo, pr.head.sha));
+
     // Paint the last known overview while fresh copies load
     let freshLoaded = false;
     this.cachedPRData()
       .then((cached) => {
-        if (cached && !freshLoaded) {
+        if (cached && !freshLoaded && !memory.signal.aborted) {
           this.set({
             ...cached,
             comments: enrichCommentsWithThreads(
@@ -3415,6 +3437,7 @@ export class PRReviewStore {
         this.github.getAutoMergeState(owner, repo, pr.number).catch(() => null),
       ]);
 
+      if (memory.signal.aborted) return;
       // Find workflow runs awaiting approval (fork PRs)
       const awaitingApproval = workflowRunsData.workflow_runs
         .filter(
@@ -3477,6 +3500,7 @@ export class PRReviewStore {
         peek<ChecksData>(cacheKeys.checks(owner, repo, pr.head.sha)),
       ]);
     if (
+      this.memory.signal.aborted ||
       !reviews ||
       !conversation ||
       !timeline ||

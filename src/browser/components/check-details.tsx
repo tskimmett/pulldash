@@ -125,6 +125,7 @@ function AnnotationSnippet({
   start: number;
   end: number;
 }) {
+  const memory = usePRReviewStore().memory;
   const github = useGitHub();
   const owner = usePRReviewSelector((s) => s.owner);
   const repo = usePRReviewSelector((s) => s.repo);
@@ -134,13 +135,13 @@ function AnnotationSnippet({
   useEffect(() => {
     let cancelled = false;
     github
-      .getFileContent(owner, repo, path, sha)
+      .getFileContent(memory, owner, repo, path, sha)
       .then((text) => !cancelled && setContent(text))
       .catch(() => !cancelled && setFailed(true));
     return () => {
       cancelled = true;
     };
-  }, [github, owner, repo, path, sha]);
+  }, [memory, github, owner, repo, path, sha]);
 
   if (failed) {
     return <p className="text-muted-foreground">Couldn't load the code.</p>;

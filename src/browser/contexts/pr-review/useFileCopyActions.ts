@@ -1,7 +1,8 @@
 import { useGitHub } from "@/browser/contexts/github";
-import { usePRReviewSelector } from ".";
+import { usePRReviewStore, usePRReviewSelector } from ".";
 
 export function useFileCopyActions() {
+  const memory = usePRReviewStore().memory;
   const github = useGitHub();
   const owner = usePRReviewSelector((s) => s.owner);
   const repo = usePRReviewSelector((s) => s.repo);
@@ -18,6 +19,7 @@ export function useFileCopyActions() {
   const copyFile = async (filename: string) => {
     try {
       const content = await github.getFileContent(
+        memory,
         owner,
         repo,
         filename,
@@ -34,6 +36,7 @@ export function useFileCopyActions() {
       const file = files.find((f) => f.filename === filename);
       const basePath = file?.previous_filename || filename;
       const content = await github.getFileContent(
+        memory,
         owner,
         repo,
         basePath,

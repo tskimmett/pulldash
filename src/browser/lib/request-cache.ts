@@ -1,4 +1,4 @@
-import type { PersistentStore } from "./persistent-cache";
+import { MemoryEntries, type PersistentStore } from "./persistent-cache";
 
 interface CacheEntry<T> {
   data: T;
@@ -24,10 +24,24 @@ export function cacheKeyMatches(key: string, pattern: string): boolean {
  * optional durable copy so data survives reloads (stale-while-revalidate).
  */
 export class RequestCache {
-  private cache = new Map<string, CacheEntry<unknown>>();
-  private pending = new Map<string, Promise<unknown>>();
+  private cache: MemoryEntries;
+  private pending = new Map<
+    string,
+    {
+      promise: Promise<unknown>;
+      controller?: AbortController;
+      released?: boolean;
+    }
+  >();
 
-  constructor(private persistent: PersistentStore) {}
+  private reads = new Set<{ key: string; released: boolean }>();
+
+  constructor(
+    private persistent: PersistentStore,
+    budget?: number
+  ) {
+    this.cache = new MemoryEntries(budget);
+  }
 
   /**
    * Get cached data. Returns null if no cache or cache is stale.
@@ -65,7 +79,15 @@ export class RequestCache {
   async peek<T>(key: string): Promise<CacheEntry<T> | null> {
     const memory = this.cache.get(key);
     if (memory) return memory as CacheEntry<T>;
-    const stored = await this.persistent.get<T>(key);
+    const read = { key, released: false };
+    this.reads.add(read);
+    let stored;
+    try {
+      stored = await this.persistent.get<T>(key);
+    } finally {
+      this.reads.delete(read);
+    }
+    if (read.released) return stored ?? null;
     if (!stored) return null;
     // A fresher in-memory value may have landed while we were reading.
     const current = this.cache.get(key);
@@ -76,24 +98,43 @@ export class RequestCache {
 
   set<T>(key: string, data: T, persist = false): void {
     const entry = { data, timestamp: Date.now() };
-    this.cache.set(key, entry);
+    if (!this.pending.get(key)?.released) this.cache.set(key, entry);
     if (persist) this.persistent.set(key, entry);
   }
 
   getPending<T>(key: string): Promise<T> | null {
-    return (this.pending.get(key) as Promise<T> | undefined) ?? null;
+    return (this.pending.get(key)?.promise as Promise<T> | undefined) ?? null;
   }
 
-  setPending<T>(key: string, promise: Promise<T>): void {
-    this.pending.set(key, promise);
+  setPending<T>(
+    key: string,
+    promise: Promise<T>,
+    controller?: AbortController
+  ): void {
+    this.pending.set(key, { promise, controller });
     const clear = () => {
-      if (this.pending.get(key) === promise) this.pending.delete(key);
+      if (this.pending.get(key)?.promise === promise) this.clearPending(key);
     };
     promise.then(clear, clear);
   }
 
   clearPending(key: string): void {
     this.pending.delete(key);
+  }
+
+  // Keep IndexedDB intact. Let shared requests finish, but don't promote
+  // their results back into memory after the last tab using them closes.
+  release(match: (key: string) => boolean) {
+    for (const key of this.cache.keys()) if (match(key)) this.cache.delete(key);
+    for (const read of this.reads) if (match(read.key)) read.released = true;
+    for (const [key, pending] of this.pending) {
+      if (!match(key)) continue;
+      pending.released = true;
+      if (pending.controller) {
+        this.pending.delete(key);
+        pending.controller.abort();
+      }
+    }
   }
 
   /**
@@ -115,7 +156,7 @@ export class RequestCache {
       if (match(key)) this.cache.delete(key);
     }
     for (const key of this.pending.keys()) {
-      if (match(key)) this.pending.delete(key);
+      if (match(key)) this.clearPending(key);
     }
     this.persistent.deleteWhere(match);
   }

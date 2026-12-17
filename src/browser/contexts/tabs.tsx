@@ -4,8 +4,10 @@ import {
   useCallback,
   useEffect,
   useState,
+  useRef,
   type ReactNode,
 } from "react";
+import { useGitHubStore } from "./github";
 import { useNavigate } from "react-router-dom";
 
 import {
@@ -64,6 +66,24 @@ interface TabProviderProps {
 
 export function TabProvider({ children }: TabProviderProps) {
   const [state, setState] = useState<TabState>(loadTabState);
+
+  // Tab removal includes automatic eviction at the open-tab limit. Switching
+  // the active tab unmounts its review too, but should keep its caches warm.
+  const github = useGitHubStore();
+  const previousTabs = useRef(state.tabs);
+  useEffect(() => {
+    for (const { owner, repo, number } of previousTabs.current) {
+      if (!owner || !repo || !number) continue;
+      if (
+        !state.tabs.some(
+          (t) => t.owner === owner && t.repo === repo && t.number === number
+        )
+      ) {
+        github.releaseReview(owner, repo, number);
+      }
+    }
+    previousTabs.current = state.tabs;
+  }, [github, state.tabs]);
 
   // Save to localStorage whenever state changes
   useEffect(() => {

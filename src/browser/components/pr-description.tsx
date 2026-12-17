@@ -6,7 +6,7 @@ import {
   type Reaction,
   type ReactionContent,
 } from "../contexts/github";
-import { usePRReviewSelector } from "../contexts/pr-review";
+import { usePRReviewSelector, usePRReviewStore } from "../contexts/pr-review";
 import {
   Dialog,
   DialogContent,
@@ -22,6 +22,7 @@ export const PRDescription = memo(function PRDescription({
   isFocused?: boolean;
 }) {
   const github = useGitHub();
+  const memory = usePRReviewStore().memory;
   const canWrite = useCanWrite();
   const pr = usePRReviewSelector((s) => s.pr);
   const owner = usePRReviewSelector((s) => s.owner);
@@ -32,13 +33,13 @@ export const PRDescription = memo(function PRDescription({
   useEffect(() => {
     let cancelled = false;
     github
-      .getIssueReactions(owner, repo, pr.number)
+      .getIssueReactions(memory, owner, repo, pr.number)
       .then((r) => !cancelled && setReactions(r))
       .catch((error) => console.error("Failed to fetch PR reactions:", error));
     return () => {
       cancelled = true;
     };
-  }, [github, owner, repo, pr.number]);
+  }, [memory, github, owner, repo, pr.number]);
 
   const handleAdd = useCallback(
     async (content: ReactionContent) => {

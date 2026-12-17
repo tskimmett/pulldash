@@ -12,6 +12,7 @@ import type {
   ParsedDiff,
   DiffLine,
 } from "./diff-worker";
+import type { ReviewMemory } from "./review-memory";
 import type { RebaseResult } from "./rebase-range";
 
 // Re-export types for consumers
@@ -211,6 +212,7 @@ export const diffService = new DiffWorkerPool();
 // Cache Layer (optional, for repeated diff parsing)
 // ============================================================================
 
+export const fileDiffs = new Map<string, ParsedDiff>();
 const diffCache = new Map<string, ParsedDiff>();
 const MAX_CACHE_SIZE = 500;
 
@@ -235,11 +237,14 @@ function getCacheKey(
  * Use this for diffs that may be re-parsed (e.g., when scrolling in/out of view).
  */
 export async function parseDiffCached(
+  memory: ReviewMemory,
   patch: string,
   filename: string,
   previousFilename?: string
 ): Promise<ParsedDiff> {
-  const key = getCacheKey(patch, filename, previousFilename);
+  const key = memory.track(
+    "hunk:" + getCacheKey(patch, filename, previousFilename)
+  );
 
   const cached = diffCache.get(key);
   if (cached) {
@@ -247,6 +252,8 @@ export async function parseDiffCached(
   }
 
   const result = await diffService.parseDiff(patch, filename, previousFilename);
+
+  if (memory.signal.aborted) return result;
 
   // Evict old entries if cache is full
   if (diffCache.size >= MAX_CACHE_SIZE) {
@@ -258,9 +265,8 @@ export async function parseDiffCached(
   return result;
 }
 
-/**
- * Clear the diff cache.
- */
-export function clearDiffCache() {
-  diffCache.clear();
+export function releaseDiffs(match: (key: string) => boolean) {
+  for (const cache of [fileDiffs, diffCache]) {
+    for (const key of cache.keys()) if (match(key)) cache.delete(key);
+  }
 }

@@ -3831,6 +3831,7 @@ const CommentItem = memo(function CommentItem({
       setLoadingReactions(true);
       try {
         const data = await github.getReviewCommentReactions(
+          store.memory,
           owner,
           repo,
           comment.id
@@ -3843,7 +3844,7 @@ const CommentItem = memo(function CommentItem({
       }
     };
     fetchReactions();
-  }, [github, owner, repo, comment.id]);
+  }, [store, github, owner, repo, comment.id]);
 
   const handleAddReaction = useCallback(
     async (content: ReactionContent) => {

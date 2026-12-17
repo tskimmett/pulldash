@@ -1,3 +1,4 @@
+import { ReviewMemory } from "../../lib/review-memory";
 import { test, expect, beforeEach } from "bun:test";
 import type { PullRequest, PullRequestFile, ReviewComment } from "@/api/types";
 import {
@@ -30,6 +31,7 @@ globalThis.localStorage = {
 // Mock GitHub store (minimal implementation for tests)
 function createMockGitHubStore(): GitHubStore {
   return {
+    reviewMemory: () => new ReviewMemory("pr:test/repo/1"),
     getPRReviews: async () => [],
     getPRChecks: async () => ({
       checkRuns: [],

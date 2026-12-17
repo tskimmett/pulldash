@@ -18,9 +18,75 @@ export interface PersistentStore {
   clear(): void;
 }
 
+// Approximate the largest payloads without serializing API responses on the
+// main thread. Charge other entries a minimum so small keys are bounded too.
+function entryWeight(data: unknown): number {
+  if (typeof data === "string") return data.length * 2;
+  if (data instanceof Map) return data.size * 320; // repository paths and SHAs
+  if (Array.isArray(data)) {
+    let bytes = 0;
+    for (const item of data) {
+      bytes += 2048 + 2 * (item?.patch?.length ?? 0);
+    }
+    return bytes;
+  }
+  if (data && typeof data === "object") {
+    if ("text" in data && typeof data.text === "string")
+      return data.text.length * 2;
+    if ("etag" in data && "data" in data) return entryWeight(data.data);
+  }
+  return 0;
+}
+
+export class MemoryEntries {
+  private entries = new Map<
+    string,
+    { entry: PersistedEntry; weight: number }
+  >();
+  private used = 0;
+
+  constructor(private budget = 64 * 1024 * 1024) {}
+
+  get(key: string) {
+    const hit = this.entries.get(key);
+    if (!hit) return;
+    this.entries.delete(key);
+    this.entries.set(key, hit);
+    return hit.entry;
+  }
+
+  set(key: string, entry: PersistedEntry) {
+    this.delete(key);
+    const weight = Math.max(128 * 1024, entryWeight(entry.data));
+    if (weight > this.budget) return;
+    while (this.used + weight > this.budget) {
+      this.delete(this.entries.keys().next().value!);
+    }
+    this.entries.set(key, { entry, weight });
+    this.used += weight;
+  }
+
+  delete(key: string) {
+    const hit = this.entries.get(key);
+    if (hit) {
+      this.used -= hit.weight;
+      this.entries.delete(key);
+    }
+  }
+
+  keys() {
+    return this.entries.keys();
+  }
+
+  clear() {
+    this.entries.clear();
+    this.used = 0;
+  }
+}
+
 /** In-memory store with the same semantics; used when IndexedDB is missing. */
 export class MemoryPersistentStore implements PersistentStore {
-  private entries = new Map<string, PersistedEntry>();
+  private entries = new MemoryEntries();
 
   async get<T>(key: string) {
     return this.entries.get(key) as PersistedEntry<T> | undefined;
@@ -122,8 +188,8 @@ class IndexedDBStore implements PersistentStore {
     const entries = [...this.queued];
     if (entries.length === 0) return;
     const db = await this.db;
-    if (!db) return;
     try {
+      if (!db) return;
       const tx = db.transaction(STORE_NAME, "readwrite");
       const store = tx.objectStore(STORE_NAME);
       for (const [key, entry] of entries) store.put(entry, key);
