@@ -100,7 +100,7 @@ export function useKeyboardNavigation() {
 
       // Shortcuts
       switch (e.key.toLowerCase()) {
-        case "j":
+        case "k":
           e.preventDefault();
           // Use startTransition to allow React to interrupt rendering during rapid navigation
           startTransition(() => {
@@ -111,7 +111,7 @@ export function useKeyboardNavigation() {
             }
           });
           break;
-        case "k":
+        case "j":
           e.preventDefault();
           // Use startTransition to allow React to interrupt rendering during rapid navigation
           startTransition(() => {

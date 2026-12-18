@@ -1173,7 +1173,7 @@ const KeybindsBar = memo(function KeybindsBar() {
               </span>
               <span className="flex items-center gap-1.5 text-muted-foreground">
                 <Keycap keyName="j" size="xs" />
-                <Keycap keyName="k" size="xs" /> prev/next file
+                <Keycap keyName="k" size="xs" /> next/prev file
               </span>
               <span className="flex items-center gap-1.5 text-muted-foreground">
                 <Keycap keyName="v" size="xs" /> mark viewed
