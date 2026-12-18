@@ -742,7 +742,20 @@ export function Home() {
         {/* PR List Panel */}
         <div className="flex-1 flex flex-col overflow-hidden">
           {/* Results Header */}
-          <div className="flex items-center justify-between gap-2 px-2 sm:px-4 py-2 border-b border-border shrink-0">
+          <div className="flex items-center gap-1.5 px-2 sm:px-4 py-2 border-b border-border shrink-0">
+            <button
+              onClick={refreshPRList}
+              disabled={refreshingPrs}
+              className={cn(
+                "-ml-1 p-1 rounded hover:bg-muted transition-colors text-muted-foreground hover:text-foreground",
+                refreshingPrs && "opacity-50"
+              )}
+              title="Refresh"
+            >
+              <RefreshCw
+                className={cn("w-3.5 h-3.5", refreshingPrs && "animate-spin")}
+              />
+            </button>
             <span className="text-xs text-muted-foreground">
               {loadingPrs ? (
                 <span className="flex items-center gap-2">
@@ -758,24 +771,9 @@ export function Home() {
                 </span>
               )}
             </span>
-            <div className="flex items-center gap-2">
-              {active && prList.lastFetchedAt && !refreshingPrs && (
-                <RefreshCountdown lastFetchedAt={prList.lastFetchedAt} />
-              )}
-              <button
-                onClick={refreshPRList}
-                disabled={refreshingPrs}
-                className={cn(
-                  "p-1 rounded hover:bg-muted transition-colors text-muted-foreground hover:text-foreground",
-                  refreshingPrs && "opacity-50"
-                )}
-                title="Refresh"
-              >
-                <RefreshCw
-                  className={cn("w-3.5 h-3.5", refreshingPrs && "animate-spin")}
-                />
-              </button>
-            </div>
+            {active && prList.lastFetchedAt && !refreshingPrs && (
+              <RefreshCountdown lastFetchedAt={prList.lastFetchedAt} />
+            )}
           </div>
 
           {/* PR List */}
@@ -1501,8 +1499,8 @@ function RefreshCountdown({ lastFetchedAt }: { lastFetchedAt: number }) {
   }, [lastFetchedAt]);
 
   return (
-    <span className="text-[10px] text-muted-foreground tabular-nums">
-      Refreshing in {secondsRemaining}s
+    <span className="text-xs text-muted-foreground/70 tabular-nums">
+      · Refreshing in {secondsRemaining}s
     </span>
   );
 }
