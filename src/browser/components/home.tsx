@@ -37,12 +37,14 @@ import {
   PaginationNext,
   PaginationPrevious,
 } from "../ui/pagination";
-import { useOpenPRReviewTab } from "../contexts/tabs";
+import { useOpenPRReviewTab, useTabContext } from "../contexts/tabs";
 import {
   useGitHubStore,
   useGitHubReady,
   usePRList,
   usePRListActions,
+  PR_LIST_REFRESH_SECONDS,
+  nextPRListRefresh,
   type PRSearchResult,
 } from "../contexts/github";
 import {
@@ -149,6 +151,7 @@ const STATE_OPTIONS = [
 
 export function Home() {
   const openPRReviewTab = useOpenPRReviewTab();
+  const active = useTabContext().activeTabId === "home";
   const { ready: githubReady, error: githubError } = useGitHubReady();
   const github = useGitHubStore();
 
@@ -182,6 +185,13 @@ export function Home() {
       fetchPRList(searchQueries, page, perPage);
     }
   }, [fetchPRList, searchQueries, page, perPage, githubReady]);
+
+  useEffect(() => {
+    const delay = nextPRListRefresh(active && githubReady, prList, Date.now());
+    if (delay === null) return;
+    const timer = setTimeout(refreshPRList, delay);
+    return () => clearTimeout(timer);
+  }, [active, githubReady, prList, refreshPRList]);
 
   // Reset page when config changes
   useEffect(() => {
@@ -749,7 +759,7 @@ export function Home() {
               )}
             </span>
             <div className="flex items-center gap-2">
-              {prList.lastFetchedAt && !refreshingPrs && (
+              {active && prList.lastFetchedAt && !refreshingPrs && (
                 <RefreshCountdown lastFetchedAt={prList.lastFetchedAt} />
               )}
               <button
@@ -1470,22 +1480,20 @@ function PRListItem({ pr, onSelect }: PRListItemProps) {
 // Refresh Countdown
 // ============================================================================
 
-const REFRESH_INTERVAL_SECONDS = 60;
-
 function RefreshCountdown({ lastFetchedAt }: { lastFetchedAt: number }) {
   const [secondsRemaining, setSecondsRemaining] = useState(() => {
     const elapsed = Math.floor((Date.now() - lastFetchedAt) / 1000);
-    return Math.max(0, REFRESH_INTERVAL_SECONDS - elapsed);
+    return Math.max(0, PR_LIST_REFRESH_SECONDS - elapsed);
   });
 
   useEffect(() => {
     // Recalculate on mount or when lastFetchedAt changes
     const elapsed = Math.floor((Date.now() - lastFetchedAt) / 1000);
-    setSecondsRemaining(Math.max(0, REFRESH_INTERVAL_SECONDS - elapsed));
+    setSecondsRemaining(Math.max(0, PR_LIST_REFRESH_SECONDS - elapsed));
 
     const interval = setInterval(() => {
       const elapsed = Math.floor((Date.now() - lastFetchedAt) / 1000);
-      const remaining = Math.max(0, REFRESH_INTERVAL_SECONDS - elapsed);
+      const remaining = Math.max(0, PR_LIST_REFRESH_SECONDS - elapsed);
       setSecondsRemaining(remaining);
     }, 1000);
 

@@ -1,7 +1,7 @@
 import { fileDiffs } from "../lib/diff";
 import { expect, test } from "bun:test";
 import { Octokit } from "@octokit/core";
-import { createGitHubStore } from "./github";
+import { createGitHubStore, nextPRListRefresh } from "./github";
 
 test("checks stop after the last subscriber leaves, even with a pending request", async () => {
   const client = new Octokit();
@@ -110,4 +110,22 @@ test("closing the last user aborts a file request without affecting a reopened r
   expect(results.map((r) => r.status)).toEqual(["rejected", "rejected"]);
   expect(await read(1)).toBe("new");
   expect(calls).toBe(2);
+});
+
+test("Home pauses list polling during reviews and resumes only when due", () => {
+  const list = {
+    loading: false,
+    refreshing: false,
+    error: null,
+    lastFetchedAt: 1000,
+  };
+  expect(nextPRListRefresh(false, list, 90000)).toBeNull();
+  expect(nextPRListRefresh(true, list, 90000)).toBe(0);
+  expect(nextPRListRefresh(true, list, 51000)).toBe(10000);
+  expect(
+    nextPRListRefresh(true, { ...list, refreshing: true }, 90000)
+  ).toBeNull();
+  expect(nextPRListRefresh(true, { ...list, error: "offline" }, 90000)).toBe(
+    60000
+  );
 });

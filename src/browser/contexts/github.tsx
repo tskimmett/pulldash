@@ -604,6 +604,22 @@ interface PRListState {
   lastFetchedAt: number | null;
 }
 
+export const PR_LIST_REFRESH_SECONDS = 60;
+
+// Home stays mounted behind reviews. Resume its countdown from the last
+// completed fetch and retry failed refreshes after a full interval.
+export function nextPRListRefresh(
+  active: boolean,
+  list: Pick<PRListState, "loading" | "refreshing" | "error" | "lastFetchedAt">,
+  now: number
+) {
+  if (!active || list.loading || list.refreshing) return null;
+  const interval = PR_LIST_REFRESH_SECONDS * 1000;
+  if (list.error) return interval;
+  if (list.lastFetchedAt === null) return null;
+  return Math.max(0, list.lastFetchedAt + interval - now);
+}
+
 interface PRCheckState {
   status: CheckStatus | null;
   loading: boolean;
@@ -4005,16 +4021,6 @@ export function GitHubProvider({ children }: { children: ReactNode }) {
       store.reset();
     }
   }, [store, token, isAuthenticated]);
-
-  // Auto-refresh PR list every 60 seconds
-  useEffect(() => {
-    const interval = setInterval(() => {
-      if (store.getState().ready) {
-        store.refreshPRList();
-      }
-    }, 60_000);
-    return () => clearInterval(interval);
-  }, [store]);
 
   // Auto-refresh PR checks every 30 seconds
   useEffect(() => {

@@ -5,6 +5,13 @@ import { cp, rm } from "fs/promises";
 import { resolve } from "path";
 
 const isWatch = process.argv.includes("--watch");
+// Bun's browser default includes React's development profiler. Its User
+// Timing entries can accumulate on every render, including idle refreshes.
+const define = {
+  "process.env.NODE_ENV": JSON.stringify(
+    isWatch ? "development" : "production"
+  ),
+};
 
 /**
  * Copy the Static Web App config, allowing the inline <script>s of the built
@@ -37,6 +44,7 @@ async function build() {
 
   // Build main app
   const mainResult = await Bun.build({
+    define,
     entrypoints: ["./src/browser/index.html"],
     outdir: "./dist/browser",
     plugins: [tailwind],
@@ -93,6 +101,7 @@ async function build() {
 
   // Build worker separately with document shim for Prism/refractor
   const workerResult = await Bun.build({
+    define,
     entrypoints: ["./src/browser/lib/diff-worker.ts"],
     outdir: "./dist/browser/lib",
     target: "browser",
