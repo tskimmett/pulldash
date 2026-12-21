@@ -44,7 +44,15 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { Skeleton } from "../ui/skeleton";
-import { Checkbox } from "../ui/checkbox";
+import { Button } from "../ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../ui/dialog";
 import { cn } from "../cn";
 import { Markdown, MarkdownEditor } from "../ui/markdown";
 import { UserHoverCard, UserAvatar } from "../ui/user-hover-card";
@@ -3174,6 +3182,7 @@ function MergeSection({
     Record<string, boolean>
   >({});
   const [bypassRules, setBypassRules] = useState(false);
+  const [confirmingBypass, setConfirmingBypass] = useState(false);
   const [updatingBranch, setUpdatingBranch] = useState(false);
   const [updateBranchError, setUpdateBranchError] = useState<string | null>(
     null
@@ -3313,9 +3322,29 @@ function MergeSection({
 
   // Offer scheduling instead of merging while requirements are unmet
   const scheduledAutoMerge = autoMerge?.request ?? null;
-  const offerAutoMerge =
-    !!autoMerge?.canEnable && !scheduledAutoMerge && !bypassRules;
   const busy = merging || updatingAutoMerge;
+
+  // GitHub reports "blocked"/"behind" for rules we can't see (required
+  // approvals, code owners, signatures), so trust it over our own status.
+  const canBypass =
+    !!canBypassBranchProtections &&
+    (overallStatus !== "success" ||
+      pr.mergeable_state === "blocked" ||
+      pr.mergeable_state === "behind");
+  const bypassing = bypassRules && canBypass;
+  const mergeEnabled = canMergePR || bypassing;
+  const offerAutoMerge =
+    !!autoMerge?.canEnable && !scheduledAutoMerge && !bypassing;
+
+  const unmetRequirements = [
+    checkStatus === "failure" && "Some checks have failed",
+    (checkStatus === "pending" || checkStatus === "action_required") &&
+      "Some checks haven't completed",
+    reviewStatus === "failure" && "Changes were requested",
+    reviewStatus === "pending" && "Reviews are still pending",
+    blockedByComments && "Unresolved comments",
+    behindBlocksMerge && "Branch is out of date",
+  ].filter((r): r is string => !!r);
 
   return (
     <div
@@ -3731,22 +3760,6 @@ function MergeSection({
             <p className="text-sm text-destructive">{mergeError}</p>
           )}
 
-          {/* Bypass rules checkbox - only show when:
-              1. User can bypass branch protections (viewerCanMergeAsAdmin)
-              2. AND there are actually unmet requirements (something to bypass) */}
-          {canBypassBranchProtections && overallStatus !== "success" && (
-            <label className="flex items-start gap-2 cursor-pointer group">
-              <Checkbox
-                checked={bypassRules}
-                onCheckedChange={(checked) => setBypassRules(checked === true)}
-                className="mt-0.5"
-              />
-              <span className="text-sm text-yellow-500 group-hover:text-yellow-400">
-                Merge without waiting for requirements to be met (bypass rules)
-              </span>
-            </label>
-          )}
-
           {scheduledAutoMerge && (
             <div className="flex flex-wrap items-center gap-3">
               <div className="flex-1 min-w-[180px]">
@@ -3781,17 +3794,27 @@ function MergeSection({
             <div className="flex items-stretch">
               {/* Main merge button */}
               <button
-                onClick={offerAutoMerge ? () => onSetAutoMerge(true) : onMerge}
-                disabled={busy || (!canMergePR && !bypassRules)}
+                onClick={
+                  bypassing
+                    ? () => setConfirmingBypass(true)
+                    : offerAutoMerge
+                      ? () => onSetAutoMerge(true)
+                      : onMerge
+                }
+                disabled={busy || !mergeEnabled}
                 className={cn(
                   "flex-1 min-w-0 flex items-center justify-center gap-2 px-4 py-2 rounded-l-md text-sm font-medium transition-colors",
-                  canMergePR || bypassRules
-                    ? "bg-green-600 text-white hover:bg-green-700"
-                    : "bg-muted text-muted-foreground cursor-not-allowed"
+                  bypassing
+                    ? "bg-red-600 text-white hover:bg-red-700"
+                    : mergeEnabled
+                      ? "bg-green-600 text-white hover:bg-green-700"
+                      : "bg-muted text-muted-foreground cursor-not-allowed"
                 )}
               >
                 {busy ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
+                ) : bypassing ? (
+                  <>Bypass rules and merge ({mergeMethod})</>
                 ) : offerAutoMerge ? (
                   <>Enable auto-merge ({mergeMethod})</>
                 ) : (
@@ -3806,9 +3829,11 @@ function MergeSection({
                 disabled={busy}
                 className={cn(
                   "shrink-0 flex items-center px-2 rounded-r-md text-sm font-medium transition-colors border-l",
-                  canMergePR || bypassRules
-                    ? "bg-green-600 text-white hover:bg-green-700 border-green-800"
-                    : "bg-muted text-muted-foreground cursor-not-allowed border-border"
+                  bypassing
+                    ? "bg-red-600 text-white hover:bg-red-700 border-red-800"
+                    : mergeEnabled
+                      ? "bg-green-600 text-white hover:bg-green-700 border-green-800"
+                      : "bg-muted text-muted-foreground cursor-not-allowed border-border"
                 )}
               >
                 <ChevronDown
@@ -3863,11 +3888,72 @@ function MergeSection({
                         </p>
                       </button>
                     ))}
+                    {canBypass && (
+                      <button
+                        onClick={() => {
+                          setBypassRules(!bypassRules);
+                          onToggleMergeOptions();
+                        }}
+                        className="w-full px-4 py-3 text-left hover:bg-muted transition-colors border-t border-border"
+                      >
+                        <div className="flex items-center gap-2">
+                          {bypassRules ? (
+                            <Check className="w-4 h-4 text-red-500" />
+                          ) : (
+                            <div className="w-4 h-4" />
+                          )}
+                          <span className="font-medium text-sm text-red-500">
+                            Bypass requirements
+                          </span>
+                        </div>
+                        <p className="text-xs text-muted-foreground ml-6 mt-0.5">
+                          Use the selected merge method without waiting.
+                        </p>
+                      </button>
+                    )}
                   </div>
                 </>
               )}
             </div>
           )}
+
+          <Dialog open={confirmingBypass} onOpenChange={setConfirmingBypass}>
+            <DialogContent className="sm:max-w-md">
+              <DialogHeader>
+                <DialogTitle>Bypass rules and merge?</DialogTitle>
+                <DialogDescription>
+                  This will {mergeMethod} into{" "}
+                  <span className="font-mono">{pr.base.ref}</span> even though
+                  branch requirements aren't met.
+                </DialogDescription>
+              </DialogHeader>
+              <ul className="list-disc pl-5 text-sm text-muted-foreground space-y-1">
+                {unmetRequirements.length > 0 ? (
+                  unmetRequirements.map((r) => <li key={r}>{r}</li>)
+                ) : (
+                  <li>GitHub reports merging is blocked by a branch rule</li>
+                )}
+              </ul>
+              <DialogFooter>
+                <Button
+                  variant="outline"
+                  onClick={() => setConfirmingBypass(false)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  variant="destructive"
+                  autoFocus
+                  onClick={() => {
+                    setConfirmingBypass(false);
+                    onMerge();
+                  }}
+                >
+                  Bypass and merge
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
 
           {/* Merge queue info */}
           <p className="text-xs text-muted-foreground">

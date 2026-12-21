@@ -27,6 +27,10 @@ import {
   type Tree,
 } from "../lib/rebase-range";
 import { fetchAllPages } from "../lib/fetch-all-pages";
+import {
+  canBypassAllRulesets,
+  mergeGatingRulesetIds,
+} from "../lib/ruleset-bypass";
 import { rerunTarget } from "../lib/check-rerun";
 import {
   findAlertsAt,
@@ -2292,6 +2296,46 @@ export function createGitHubStore(
     return data;
   }
 
+  /** Whether the viewer can bypass the rulesets gating merges into a branch. */
+  async function canBypassRulesets(
+    owner: string,
+    repo: string,
+    branch: string
+  ): Promise<boolean> {
+    if (!octokit) throw new Error("Not initialized");
+    const api = octokit;
+
+    const cacheKey = `rulesets-bypass:${owner}/${repo}/${branch}`;
+    const cached = cache.get<boolean>(cacheKey);
+    if (cached !== null) return cached;
+    const pending = cache.getPending<boolean>(cacheKey);
+    if (pending) return pending;
+
+    const promise = (async () => {
+      const { data: rules } = await api.request(
+        "GET /repos/{owner}/{repo}/rules/branches/{branch}",
+        { owner, repo, branch, per_page: 100 }
+      );
+      const ids = mergeGatingRulesetIds(rules);
+      const rulesets = await Promise.all(
+        ids.map((ruleset_id) =>
+          api
+            .request("GET /repos/{owner}/{repo}/rulesets/{ruleset_id}", {
+              owner,
+              repo,
+              ruleset_id,
+            })
+            .then((r) => r.data)
+        )
+      );
+      const result = canBypassAllRulesets(rulesets);
+      cache.set(cacheKey, result);
+      return result;
+    })();
+    cache.setPending(cacheKey, promise);
+    return promise;
+  }
+
   async function getAutoMergeState(
     owner: string,
     repo: string,
@@ -3921,6 +3965,7 @@ export function createGitHubStore(
     dismissCodeScanningAlert,
     mergePR,
     getAutoMergeState,
+    canBypassRulesets,
     enableAutoMerge,
     disableAutoMerge,
     getPRCommits,

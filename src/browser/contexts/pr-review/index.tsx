@@ -3407,6 +3407,7 @@ export class PRReviewStore {
         timelineData,
         reviewThreadsResult,
         autoMerge,
+        canBypassRulesets,
       ] = await Promise.all([
         this.github
           .getPRReviews(owner, repo, pr.number)
@@ -3435,6 +3436,9 @@ export class PRReviewStore {
           viewerCanMergeAsAdmin: false,
         })),
         this.github.getAutoMergeState(owner, repo, pr.number).catch(() => null),
+        this.github
+          .canBypassRulesets(owner, repo, pr.base.ref)
+          .catch(() => false),
       ]);
 
       if (memory.signal.aborted) return;
@@ -3467,7 +3471,8 @@ export class PRReviewStore {
         ),
         viewerPermission:
           reviewThreadsResult.viewerPermission ?? this.state.viewerPermission,
-        viewerCanMergeAsAdmin: reviewThreadsResult.viewerCanMergeAsAdmin,
+        viewerCanMergeAsAdmin:
+          reviewThreadsResult.viewerCanMergeAsAdmin || canBypassRulesets,
         autoMerge,
         branchDeleted: isBranchDeleted(timelineData),
         loading: false,

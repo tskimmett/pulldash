@@ -51,6 +51,7 @@ function createMockGitHubStore(): GitHubStore {
     getPR: async () => createMockPR(),
     mergePR: async () => ({ merged: true }),
     getAutoMergeState: async () => null,
+    canBypassRulesets: async () => false,
     closePR: async () => {},
     reopenPR: async () => {},
     deleteBranch: async () => {},
