@@ -105,6 +105,26 @@ export function withTabTitle(
   return { ...state, tabs };
 }
 
+export function withTabStatus(
+  state: TabState,
+  tabId: string,
+  status: TabStatus
+): TabState {
+  const index = state.tabs.findIndex((tab) => tab.id === tabId);
+  if (index === -1) return state;
+  const current = state.tabs[index].status;
+  if (
+    current?.checks === status.checks &&
+    current.state === status.state &&
+    current.mergeable === status.mergeable
+  ) {
+    return state;
+  }
+  const tabs = [...state.tabs];
+  tabs[index] = { ...tabs[index], status };
+  return { ...state, tabs };
+}
+
 export function withClosedTab(state: TabState, tabId: string): TabState {
   // Can't close home tab
   if (tabId === "home") return state;

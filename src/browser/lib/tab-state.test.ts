@@ -4,6 +4,7 @@ import {
   saveTabState,
   withClosedTab,
   withOpenedTab,
+  withTabStatus,
   withTabTitle,
   type TabState,
 } from "./tab-state";
@@ -56,6 +57,26 @@ test("PR titles persist and refresh without changing tab identity or status", ()
     renamed
   );
   expect(withTabTitle(renamed, "missing", "Title")).toBe(renamed);
+});
+
+test("background status updates change only the matching tab and skip no-ops", () => {
+  const state: TabState = {
+    tabs: [
+      ...loadTabState(createStorage()).tabs,
+      {
+        ...prTab,
+        status: { checks: "success", state: "open", mergeable: true },
+      },
+    ],
+    activeTabId: "home",
+  };
+  const same = { checks: "success", state: "open", mergeable: true } as const;
+  expect(withTabStatus(state, prTab.id, same)).toBe(state);
+  expect(withTabStatus(state, "missing", same)).toBe(state);
+  const merged = withTabStatus(state, prTab.id, { ...same, state: "merged" });
+  expect(merged.tabs[1].status?.state).toBe("merged");
+  expect(merged.tabs[0]).toBe(state.tabs[0]);
+  expect(merged.activeTabId).toBe("home");
 });
 
 test("legacy tabs without titles restore and acquire titles", () => {

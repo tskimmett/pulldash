@@ -7,7 +7,7 @@ import {
   useRef,
   type ReactNode,
 } from "react";
-import { useGitHubStore } from "./github";
+import { useGitHubStore, usePRChecks } from "./github";
 import { useNavigate } from "react-router-dom";
 
 import {
@@ -15,6 +15,7 @@ import {
   saveTabState,
   withClosedTab,
   withOpenedTab,
+  withTabStatus,
   withTabTitle,
   type Tab,
   type TabStatus,
@@ -120,14 +121,7 @@ export function TabProvider({ children }: TabProviderProps) {
   }, []);
 
   const updateTabStatus = useCallback((tabId: string, status: TabStatus) => {
-    setState((prev) => {
-      const tabIndex = prev.tabs.findIndex((t) => t.id === tabId);
-      if (tabIndex === -1) return prev;
-
-      const newTabs = [...prev.tabs];
-      newTabs[tabIndex] = { ...newTabs[tabIndex], status };
-      return { ...prev, tabs: newTabs };
-    });
+    setState((prev) => withTabStatus(prev, tabId, status));
   }, []);
 
   const getExistingPRTab = useCallback(
@@ -157,7 +151,54 @@ export function TabProvider({ children }: TabProviderProps) {
     getExistingPRTab,
   };
 
-  return <TabContext.Provider value={value}>{children}</TabContext.Provider>;
+  return (
+    <TabContext.Provider value={value}>
+      {state.tabs.map((tab) =>
+        tab.type === "pr-review" &&
+        tab.owner &&
+        tab.repo &&
+        tab.number &&
+        tab.status?.state !== "merged" ? (
+          <PRTabStatusWatcher
+            key={tab.id}
+            tabId={tab.id}
+            owner={tab.owner}
+            repo={tab.repo}
+            number={tab.number}
+            onStatus={updateTabStatus}
+          />
+        ) : null
+      )}
+      {children}
+    </TabContext.Provider>
+  );
+}
+
+// Keeps background tabs' status dots current: the store polls checks for every
+// watched PR, not just the mounted review. Merged is final, so it stops there.
+function PRTabStatusWatcher({
+  tabId,
+  owner,
+  repo,
+  number,
+  onStatus,
+}: {
+  tabId: string;
+  owner: string;
+  repo: string;
+  number: number;
+  onStatus: (tabId: string, status: TabStatus) => void;
+}) {
+  const { status } = usePRChecks(owner, repo, number);
+  useEffect(() => {
+    if (!status) return;
+    onStatus(tabId, {
+      checks: status.checks,
+      state: status.state,
+      mergeable: status.mergeable,
+    });
+  }, [tabId, status, onStatus]);
+  return null;
 }
 
 // ============================================================================
