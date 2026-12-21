@@ -1,5 +1,12 @@
 import { useState } from "react";
-import { Github, Loader2, AlertCircle, LogOut, Clock } from "lucide-react";
+import {
+  Github,
+  Loader2,
+  AlertCircle,
+  LogOut,
+  Clock,
+  Puzzle,
+} from "lucide-react";
 import { BookmarkletDialog, useShowBookmarklet } from "./bookmarklet";
 import {
   Dialog,
@@ -19,6 +26,7 @@ import { Button } from "../ui/button";
 import { useAuth } from "../contexts/auth";
 import { useCurrentUser } from "../contexts/github";
 import { cn } from "../cn";
+import { EXTENSION_ZIP } from "../lib/changelog";
 
 // ============================================================================
 // PAT Authentication Section
@@ -275,6 +283,13 @@ export function UserMenuButton({ className }: { className?: string }) {
               <DropdownMenuSeparator />
             </>
           )}
+          <DropdownMenuItem asChild className="cursor-pointer">
+            <a href={`/${EXTENSION_ZIP}`} download>
+              <Puzzle className="w-4 h-4" />
+              Single-tab extension
+            </a>
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
           <DropdownMenuItem
             variant="destructive"
             onClick={logout}
