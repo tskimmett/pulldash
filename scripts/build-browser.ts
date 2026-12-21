@@ -3,6 +3,8 @@ import { createHash } from "crypto";
 import { watch } from "fs";
 import { cp, rm } from "fs/promises";
 import { resolve } from "path";
+import { EXTENSION_ZIP } from "../src/browser/lib/changelog";
+import { createZip } from "./zip";
 
 const isWatch = process.argv.includes("--watch");
 // Bun's browser default includes React's development profiler. Its User
@@ -33,6 +35,22 @@ async function writeStaticWebAppConfig(indexHtml: string) {
     "./dist/browser/staticwebapp.config.json",
     JSON.stringify(config, null, 2)
   );
+}
+
+/**
+ * Package the single-tab browser extension so people can download it from
+ * the site and load it unpacked (see the "What's new" entry).
+ */
+async function writeExtensionZip() {
+  const dir = "./extension/single-tab";
+  const names = ["manifest.json", "background.js"];
+  const entries = await Promise.all(
+    names.map(async (name) => ({
+      name: `better-pr-single-tab/${name}`,
+      data: await Bun.file(`${dir}/${name}`).bytes(),
+    }))
+  );
+  await Bun.write(`./dist/browser/${EXTENSION_ZIP}`, createZip(entries));
 }
 
 async function build() {
@@ -98,6 +116,7 @@ async function build() {
   // Azure Static Web Apps routing (SPA fallback, cache and security
   // headers). The local server also serves these headers.
   await writeStaticWebAppConfig(indexHtml);
+  await writeExtensionZip();
 
   // Build worker separately with document shim for Prism/refractor
   const workerResult = await Bun.build({

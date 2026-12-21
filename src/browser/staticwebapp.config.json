@@ -2,7 +2,7 @@
   "navigationFallback": {
     "rewrite": "/index.html",
     "exclude": [
-      "/*.{js,css,svg,png,map,webmanifest}",
+      "/*.{js,css,svg,png,map,webmanifest,zip}",
       "/icons/*",
       "/lib/*",
       "/api/*"

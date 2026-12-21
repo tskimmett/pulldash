@@ -77,6 +77,14 @@ export function WhatsNewButton() {
                     {entry.description}
                   </p>
                 )}
+                {entry.link && (
+                  <a
+                    href={entry.link.href}
+                    className="text-sm text-blue-500 hover:underline"
+                  >
+                    {entry.link.label}
+                  </a>
+                )}
               </li>
             ))}
           </ul>
