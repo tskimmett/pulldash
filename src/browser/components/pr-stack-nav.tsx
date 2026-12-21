@@ -1,6 +1,7 @@
 import {
   ChevronLeft,
   ChevronRight,
+  Circle,
   GitPullRequest,
   Layers,
 } from "lucide-react";
@@ -12,6 +13,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "../ui/dropdown-menu";
 
@@ -72,30 +74,53 @@ export function StackNav({
           align="end"
           className="w-[360px] max-w-[calc(100vw-1rem)]"
         >
-          <DropdownMenuLabel className="text-xs">
-            Stack, from the base branch up
+          <DropdownMenuLabel className="flex items-center justify-between text-xs">
+            <span>Stack</span>
+            <span className="font-normal text-muted-foreground">
+              {members.length} pull requests
+            </span>
           </DropdownMenuLabel>
-          {members.map((m) => (
-            <DropdownMenuItem
-              key={m.number}
-              onSelect={() => open(m)}
-              className={cn(
-                "gap-2 text-xs",
-                m.number === number && "bg-accent font-medium"
-              )}
-            >
-              <GitPullRequest
-                className={cn(
-                  "w-3.5 h-3.5 shrink-0",
-                  STACK_STATE_COLOR[m.state]
+          <DropdownMenuSeparator />
+          {[...members].reverse().map((m, i) => {
+            const current = m.number === number;
+            return (
+              <DropdownMenuItem
+                key={m.number}
+                onSelect={() => open(m)}
+                className={cn("gap-2.5 py-1.5", current && "bg-accent")}
+              >
+                {current && (
+                  <span className="absolute left-0 inset-y-1 w-0.5 rounded-full bg-teal-500" />
                 )}
-              />
-              <span className="truncate flex-1">{m.title}</span>
-              <span className="text-muted-foreground shrink-0">
-                #{m.number}
-              </span>
-            </DropdownMenuItem>
-          ))}
+                <StackRail top={i > 0}>
+                  <GitPullRequest
+                    className={cn("w-3.5 h-3.5", STACK_STATE_COLOR[m.state])}
+                  />
+                </StackRail>
+                <div className="min-w-0 flex-1">
+                  <div
+                    className={cn(
+                      "truncate text-xs",
+                      current ? "font-semibold" : "font-medium"
+                    )}
+                  >
+                    {m.title}
+                  </div>
+                  <div className="truncate text-[11px] text-muted-foreground">
+                    #{m.number} · {m.headRefName}
+                  </div>
+                </div>
+              </DropdownMenuItem>
+            );
+          })}
+          <div className="flex items-center gap-2.5 px-2 py-1.5">
+            <StackRail top bottom={false}>
+              <Circle className="w-3 h-3 text-muted-foreground" />
+            </StackRail>
+            <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-700 dark:text-sky-300 font-mono text-[11px] truncate">
+              {members[0].baseRefName}
+            </span>
+          </div>
         </DropdownMenuContent>
       </DropdownMenu>
       <button
@@ -106,6 +131,26 @@ export function StackNav({
       >
         <ChevronRight className="w-4 h-4" />
       </button>
+    </div>
+  );
+}
+
+// Icon column whose line segments join neighboring rows into one rail
+function StackRail({
+  top,
+  bottom = true,
+  children,
+}: {
+  top: boolean;
+  bottom?: boolean;
+  children: React.ReactNode;
+}) {
+  const line = "w-px flex-1 bg-border";
+  return (
+    <div className="-my-1.5 self-stretch flex w-3.5 shrink-0 flex-col items-center">
+      <span className={cn(line, !top && "invisible")} />
+      <span className="py-1">{children}</span>
+      <span className={cn(line, !bottom && "invisible")} />
     </div>
   );
 }
