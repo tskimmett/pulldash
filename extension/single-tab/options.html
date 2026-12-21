@@ -1,0 +1,39 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>better pr: single tab</title>
+    <style>
+      body {
+        font:
+          14px system-ui,
+          sans-serif;
+        margin: 16px;
+        min-width: 320px;
+      }
+      label {
+        display: flex;
+        gap: 8px;
+        align-items: flex-start;
+      }
+      small {
+        display: block;
+        color: GrayText;
+        margin-top: 2px;
+      }
+    </style>
+  </head>
+  <body>
+    <label>
+      <input type="checkbox" id="routeGitHub" />
+      <span>
+        Open GitHub pull request links in better pr
+        <small>
+          Applies to PR links that open in a new tab, except ones opened from
+          better pr.
+        </small>
+      </span>
+    </label>
+    <script src="options.js"></script>
+  </body>
+</html>

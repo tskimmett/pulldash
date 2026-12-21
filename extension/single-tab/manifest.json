@@ -1,9 +1,10 @@
 {
   "manifest_version": 3,
   "name": "better pr: single tab",
-  "version": "1.1.0",
-  "description": "Opens better pr links in the better pr tab you already have instead of a new tab.",
-  "permissions": ["webNavigation", "scripting"],
+  "version": "1.3.0",
+  "description": "Opens better pr links in the better pr tab you already have instead of a new tab, and opens GitHub pull request links in better pr.",
+  "permissions": ["webNavigation", "scripting", "storage"],
   "host_permissions": ["https://proud-mud-03aa2ab0f.6.azurestaticapps.net/*"],
-  "background": { "service_worker": "background.js" }
+  "background": { "service_worker": "background.js" },
+  "options_ui": { "page": "options.html", "open_in_tab": false }
 }

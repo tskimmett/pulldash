@@ -20,7 +20,7 @@ export const CHANGELOG: ChangelogEntry[] = [
     date: "2026-12-21",
     title: "Open links in your existing better pr tab (Edge/Chrome)",
     description:
-      "An optional extension sends better pr links to the tab you already have open instead of opening a new one. Unzip it, turn on Developer mode in edge://extensions or chrome://extensions, then click Load unpacked and pick the better-pr-single-tab folder.",
+      "An optional extension sends better pr links to the tab you already have open instead of opening a new one. GitHub pull request links that open in a new tab open in better pr too; you can turn that off in the extension's options. Unzip it, turn on Developer mode in edge://extensions or chrome://extensions, then click Load unpacked and pick the better-pr-single-tab folder.",
     link: { href: `/${EXTENSION_ZIP}`, label: "Download the extension" },
   },
   {

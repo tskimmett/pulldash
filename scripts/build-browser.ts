@@ -1,7 +1,7 @@
 import tailwind from "bun-plugin-tailwind";
 import { createHash } from "crypto";
 import { watch } from "fs";
-import { cp, rm } from "fs/promises";
+import { cp, readdir, rm } from "fs/promises";
 import { resolve } from "path";
 import { EXTENSION_ZIP } from "../src/browser/lib/changelog";
 import { createZip } from "./zip";
@@ -43,7 +43,7 @@ async function writeStaticWebAppConfig(indexHtml: string) {
  */
 async function writeExtensionZip() {
   const dir = "./extension/single-tab";
-  const names = ["manifest.json", "background.js"];
+  const names = (await readdir(dir)).sort();
   const entries = await Promise.all(
     names.map(async (name) => ({
       name: `better-pr-single-tab/${name}`,
