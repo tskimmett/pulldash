@@ -49,6 +49,7 @@ function createMockGitHubStore(): GitHubStore {
     invalidateCache: () => {},
     peekCache: async () => null,
     getPR: async () => createMockPR(),
+    fetchPRChecks: async () => {},
     mergePR: async () => ({ merged: true }),
     getAutoMergeState: async () => null,
     canBypassRulesets: async () => false,
@@ -226,6 +227,60 @@ test("refreshMergeability bypasses the cache until GitHub reports mergeability",
   // Known now, so no further requests
   expect(await store.refreshMergeability()).toBe(false);
   expect(invalidated).toEqual(["pr", "pr"]);
+});
+
+test("refreshPR applies changes made elsewhere and reloads the diff after a push", async () => {
+  const pr = createMockPR({ updated_at: "2026-01-01T00:00:00Z" });
+  const responses = [
+    pr,
+    createMockPR({ updated_at: "2026-01-02T00:00:00Z", merged: true }),
+    createMockPR({
+      updated_at: "2026-01-03T00:00:00Z",
+      head: { ref: "feature", sha: "new456" },
+    } as Partial<PullRequest>),
+  ];
+  const calls: string[] = [];
+  const github = {
+    ...createMockGitHubStore(),
+    getPR: async () => responses.shift(),
+    fetchPRChecks: async () => {
+      calls.push("checks");
+    },
+    getPRTimeline: async () => {
+      calls.push("timeline");
+      return [];
+    },
+    getPRFiles: async () => [createMockFile("pushed.ts")],
+    recoverPRFilePatches: async (
+      _o: string,
+      _r: string,
+      _pr: PullRequest,
+      files: PullRequestFile[]
+    ) => files,
+  } as unknown as GitHubStore;
+  const store = new PRReviewStore(github, {
+    pr,
+    files: [createMockFile("old.ts")],
+    comments: [],
+    owner: "test",
+    repo: "repo",
+    viewerPermission: "WRITE",
+  });
+
+  // Unchanged: nothing else is fetched
+  await store.refreshPR();
+  expect(store.getSnapshot().pr).toBe(pr);
+  expect(calls).toEqual([]);
+
+  await store.refreshPR();
+  expect(store.getSnapshot().pr.merged).toBe(true);
+  expect(calls).toEqual(["checks", "timeline"]);
+
+  await store.refreshPR();
+  expect(store.getSnapshot().pr.head.sha).toBe("new456");
+  expect(store.getSnapshot().allFiles.map((f) => f.filename)).toEqual([
+    "pushed.ts",
+  ]);
 });
 
 test("updateBranch updates with the chosen method and clears the behind state", async () => {

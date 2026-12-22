@@ -89,7 +89,6 @@ import {
   useGitHubStore,
   useGitHubReady,
   useGitHubSelector,
-  usePRChecks,
   useCurrentUser,
 } from "../contexts/github";
 import { useCanWrite } from "../contexts/auth";
@@ -144,60 +143,24 @@ import { RadioGroup, RadioGroupItem } from "../ui/radio-group";
 import { Keycap, KeycapGroup } from "../ui/keycap";
 import { Markdown, MarkdownEditor } from "../ui/markdown";
 import { CommandPalette, useCommandPalette } from "./command-palette";
-import { useTabContext, type TabStatus } from "../contexts/tabs";
+import { useTabContext } from "../contexts/tabs";
 
 // ============================================================================
-// Hook to sync PR check status with tab
+// Hook to sync the PR title with its tab. Status comes from TabProvider's
+// watcher, which keeps polling after this page's copy of the PR goes stale.
 // ============================================================================
 
-function useSyncTabStatus(
-  tabId: string | undefined,
-  owner: string,
-  repo: string,
-  number: number,
-  prData: {
-    title: string;
-    merged: boolean;
-    draft?: boolean;
-    state: string;
-    mergeable: boolean | null;
-  } | null
-) {
-  const { status: checkStatus } = usePRChecks(owner, repo, number);
-
-  // Get tab context for status updates
+function useSyncTabTitle(tabId: string | undefined, title: string | undefined) {
   let updateTabTitle: ((tabId: string, title: string) => void) | undefined;
-  let updateTabStatus: ((tabId: string, status: TabStatus) => void) | undefined;
   try {
-    const tabContext = useTabContext();
-    updateTabStatus = tabContext.updateTabStatus;
-    updateTabTitle = tabContext.updateTabTitle;
+    updateTabTitle = useTabContext().updateTabTitle;
   } catch {
     // Not in tab context, ignore
   }
 
   useEffect(() => {
-    if (tabId && prData) updateTabTitle?.(tabId, prData.title);
-  }, [tabId, updateTabTitle, prData?.title]);
-
-  // Sync to tab whenever status changes
-  useEffect(() => {
-    if (!tabId || !updateTabStatus || !prData) return;
-
-    const state: TabStatus["state"] = prData.merged
-      ? "merged"
-      : prData.draft
-        ? "draft"
-        : prData.state === "open"
-          ? "open"
-          : "closed";
-
-    updateTabStatus(tabId, {
-      checks: checkStatus?.checks || "pending",
-      state,
-      mergeable: prData.mergeable,
-    });
-  }, [tabId, updateTabStatus, prData, checkStatus]);
+    if (tabId && title) updateTabTitle?.(tabId, title);
+  }, [tabId, updateTabTitle, title]);
 }
 
 // ============================================================================
@@ -249,8 +212,7 @@ export function PRReviewContent({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Sync check status with tab (uses data store for auto-refresh)
-  useSyncTabStatus(tabId, owner, repo, number, pr);
+  useSyncTabTitle(tabId, pr?.title);
 
   useEffect(() => {
     if (!githubReady) return;

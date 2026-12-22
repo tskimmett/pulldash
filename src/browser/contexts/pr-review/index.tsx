@@ -3677,6 +3677,7 @@ export class PRReviewStore {
         timeline: updatedTimeline,
         merging: false,
       });
+      void this.github.fetchPRChecks(owner, repo, pr.number);
 
       return true;
     } catch (e) {
@@ -3708,6 +3709,44 @@ export class PRReviewStore {
     // e.g. after "Update branch": checks and commits belong to the old head
     if (updatedPR.head.sha !== pr.head.sha) void this.loadPRData();
     return updatedPR.mergeable === null;
+  };
+
+  /**
+   * Background poll for changes made elsewhere (merged, retitled, pushed,
+   * commented). Cheap when nothing changed: one conditional PR request.
+   */
+  refreshPR = async (): Promise<void> => {
+    const { owner, repo, pr } = this.state;
+    if (this.memory.signal.aborted) return;
+    const key = cacheKeys.pr(owner, repo, pr.number);
+    this.github.invalidateCache((k) => k === key);
+    const updatedPR = await this.github
+      .getPR(owner, repo, pr.number)
+      .catch(() => null);
+    if (!updatedPR || this.memory.signal.aborted) return;
+    // Navigated to another PR, or an action already applied a newer copy
+    if (this.state.pr !== pr) return;
+    if (updatedPR.updated_at === pr.updated_at) return;
+    // Timeline, reviews, threads and checks may all have moved with it
+    this.github.invalidateCache(`pr:${owner}/${repo}/${pr.number}`);
+    this.set({ pr: updatedPR });
+    void this.github.fetchPRChecks(owner, repo, pr.number);
+    // New commits: the diff and viewed state belong to the old head
+    const headMoved = updatedPR.head.sha !== pr.head.sha;
+    if (headMoved) void this.syncViewed();
+    await Promise.all([
+      headMoved ? this.reloadFiles(updatedPR) : null,
+      this.loadPRData(),
+    ]);
+  };
+
+  private reloadFiles = async (pr: PullRequest): Promise<void> => {
+    const { owner, repo } = this.state;
+    const files = await this.github
+      .getPRFiles(owner, repo, pr.number)
+      .then((files) => this.github.recoverPRFilePatches(owner, repo, pr, files))
+      .catch(() => null);
+    if (files && this.state.pr === pr) this.replaceFiles(files);
   };
 
   /**
@@ -4165,6 +4204,26 @@ export function PRReviewProvider({
       void store.syncViewed();
     }
   }, [pr]);
+
+  // Pick up changes made elsewhere while this PR is on screen. Merged is
+  // final, so polling stops there.
+  const merged = useSyncExternalStore(
+    storeRef.current.subscribe,
+    () => storeRef.current!.getSnapshot().pr.merged
+  );
+  useEffect(() => {
+    if (merged) return;
+    const store = storeRef.current!;
+    const refresh = () => {
+      if (document.visibilityState === "visible") void store.refreshPR();
+    };
+    const interval = setInterval(refresh, 30_000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [merged]);
 
   useEffect(() => {
     storeRef.current?.replaceFiles(files);
