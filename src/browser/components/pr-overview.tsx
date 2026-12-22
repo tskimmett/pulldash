@@ -1889,11 +1889,22 @@ export const PROverview = memo(function PROverview() {
                   onShowUnresolved={showUnresolved}
                 />
                 {canClosePR && (
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center justify-between gap-3 px-1 text-sm whitespace-nowrap">
+                    {canMergeRepo && !pr.draft && (
+                      <button
+                        onClick={handleConvertToDraft}
+                        disabled={convertingToDraft}
+                        className="text-muted-foreground hover:text-foreground hover:underline disabled:opacity-50"
+                      >
+                        {convertingToDraft
+                          ? "Converting..."
+                          : "Convert to draft"}
+                      </button>
+                    )}
                     <button
                       onClick={handleClosePR}
                       disabled={closingPR}
-                      className="text-sm text-red-400 hover:underline disabled:opacity-50"
+                      className="ml-auto text-red-400 hover:underline disabled:opacity-50"
                     >
                       {closingPR
                         ? "Closing..."
@@ -1901,21 +1912,6 @@ export const PROverview = memo(function PROverview() {
                           ? "Comment and close"
                           : "Close pull request"}
                     </button>
-                    {/* Still in progress - only show if NOT a draft and user can merge */}
-                    {canMergeRepo && !pr.draft && (
-                      <p className="ml-auto text-sm text-muted-foreground">
-                        Still in progress?{" "}
-                        <button
-                          onClick={handleConvertToDraft}
-                          disabled={convertingToDraft}
-                          className="text-blue-400 hover:underline disabled:opacity-50"
-                        >
-                          {convertingToDraft
-                            ? "Converting..."
-                            : "Convert to draft"}
-                        </button>
-                      </p>
-                    )}
                   </div>
                 )}
               </>
