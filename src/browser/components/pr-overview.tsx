@@ -258,6 +258,13 @@ export const PROverview = memo(function PROverview() {
   const canPush =
     hasWritePermission || pr.base?.repo?.permissions?.push === true;
   const canMergeRepo = canWrite && canPush && !isArchived;
+  // GitHub also lets authors close and reopen their own PRs without push access
+  const canClosePR =
+    canMergeRepo ||
+    (canWrite &&
+      !isArchived &&
+      currentUser !== null &&
+      pr.user?.login === currentUser);
   // Resolving threads requires write permission to the repo
   const canResolveThread = canWrite && hasWritePermission;
 
@@ -1255,7 +1262,7 @@ export const PROverview = memo(function PROverview() {
                       autoFocus
                     />
                     <div className="flex flex-wrap items-center justify-end gap-2">
-                      {canMergeRepo && pr.state === "open" && !pr.merged && (
+                      {canClosePR && pr.state === "open" && !pr.merged && (
                         <button
                           onClick={handleClosePR}
                           disabled={closingPR}
@@ -1881,21 +1888,34 @@ export const PROverview = memo(function PROverview() {
                   unresolvedCount={unresolvedCount}
                   onShowUnresolved={showUnresolved}
                 />
-                {/* Still in progress - only show if NOT a draft and user can merge */}
-                {canMergeRepo && !pr.draft && (
-                  <div className="flex justify-end">
-                    <p className="text-sm text-muted-foreground">
-                      Still in progress?{" "}
-                      <button
-                        onClick={handleConvertToDraft}
-                        disabled={convertingToDraft}
-                        className="text-blue-400 hover:underline disabled:opacity-50"
-                      >
-                        {convertingToDraft
-                          ? "Converting..."
-                          : "Convert to draft"}
-                      </button>
-                    </p>
+                {canClosePR && (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      onClick={handleClosePR}
+                      disabled={closingPR}
+                      className="text-sm text-red-400 hover:underline disabled:opacity-50"
+                    >
+                      {closingPR
+                        ? "Closing..."
+                        : commentText.trim()
+                          ? "Comment and close"
+                          : "Close pull request"}
+                    </button>
+                    {/* Still in progress - only show if NOT a draft and user can merge */}
+                    {canMergeRepo && !pr.draft && (
+                      <p className="ml-auto text-sm text-muted-foreground">
+                        Still in progress?{" "}
+                        <button
+                          onClick={handleConvertToDraft}
+                          disabled={convertingToDraft}
+                          className="text-blue-400 hover:underline disabled:opacity-50"
+                        >
+                          {convertingToDraft
+                            ? "Converting..."
+                            : "Convert to draft"}
+                        </button>
+                      </p>
+                    )}
                   </div>
                 )}
               </>
@@ -2048,7 +2068,7 @@ export const PROverview = memo(function PROverview() {
                     </div>
                   )}
                 </div>
-                {canMergeRepo && (
+                {canClosePR && (
                   <div className="px-4 py-3 border-t border-border bg-card/10 flex items-center justify-end">
                     <button
                       onClick={handleReopenPR}
